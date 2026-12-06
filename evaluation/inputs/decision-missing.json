@@ -1,0 +1,51 @@
+{
+  "schema_version": 2,
+  "run_id": "decision-missing",
+  "policies": [
+    {
+      "id": "task-policy",
+      "action": "task.update",
+      "scope_type": "project",
+      "resource_type": "task",
+      "required_effect": "WRITE_COMMITTED"
+    }
+  ],
+  "nodes": [
+    {
+      "key": "project.a",
+      "type": "project",
+      "parent": null
+    },
+    {
+      "key": "project.b",
+      "type": "project",
+      "parent": null
+    },
+    {
+      "key": "task.sample",
+      "type": "task",
+      "parent": "project.a"
+    }
+  ],
+  "cases": [
+    {
+      "id": "decision-missing",
+      "policy": "task-policy",
+      "actor": "actor.member",
+      "context_scope": "project.a",
+      "object": "task.sample",
+      "expected_outcome": "ALLOW"
+    }
+  ],
+  "decisions": [],
+  "observations": [
+    {
+      "case_id": "decision-missing",
+      "ref": "case.observation",
+      "object": "task.sample",
+      "effect": "WRITE_COMMITTED",
+      "source": "TEST_OBSERVER"
+    }
+  ],
+  "overrides": []
+}

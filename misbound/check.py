@@ -3,6 +3,27 @@
 from .bundle import Bundle
 
 
+BEHAVIORS = ("MATCH", "MISMATCH", "UNKNOWN", "UNSPECIFIED")
+
+
+def _behavior(expected, decision, observation, attributed, required_effect):
+    if expected is None:
+        return "UNSPECIFIED", "EXPECTATION_UNSET"
+    if decision is None:
+        return "UNKNOWN", "DECISION_MISSING"
+    if decision["outcome"] != expected:
+        return "MISMATCH", "DECISION_CONTRADICTS_EXPECTATION"
+    if observation is None:
+        return "UNKNOWN", "EFFECT_MISSING"
+    if not attributed:
+        return "UNKNOWN", "EFFECT_UNATTRIBUTED"
+    if expected == "ALLOW" and observation["effect"] == required_effect:
+        return "MATCH", "EXPECTED_EFFECT_CONFIRMED"
+    if expected == "DENY" and observation["effect"] == "NO_EFFECT_CONFIRMED":
+        return "MATCH", "EXPECTED_DENIAL_CONFIRMED"
+    return "MISMATCH", "EFFECT_CONTRADICTS_EXPECTATION"
+
+
 def _verdict(bundle, case, policy, decision, observation, override, observed_scope):
     if decision is None:
         return "INCONCLUSIVE", "DECISION_MISSING"
@@ -30,8 +51,10 @@ def _verdict(bundle, case, policy, decision, observation, override, observed_sco
     return "VIOLATION", "SCOPE_MISMATCH"
 
 
-def evaluate(bundle: Bundle) -> dict:
+def evaluate(bundle: Bundle, *, include_behavior: bool = False) -> dict:
+    include_behavior = include_behavior or bundle.schema_version == 2
     counts = dict.fromkeys(("PASS", "VIOLATION", "INCONCLUSIVE"), 0)
+    behavior_counts = dict.fromkeys(BEHAVIORS, 0)
     scopes = {}
     results = []
     for case_id, case in sorted(bundle.cases.items()):
@@ -51,7 +74,7 @@ def evaluate(bundle: Bundle) -> dict:
             observed_scope = scopes[cache_key]
         verdict, reason = _verdict(bundle, case, policy, decision, observation, override, observed_scope)
         counts[verdict] += 1
-        results.append({
+        result = {
             "id": case_id,
             "policy": case["policy"],
             "action": policy["action"],
@@ -64,5 +87,33 @@ def evaluate(bundle: Bundle) -> dict:
             "decision_ref": decision["ref"] if decision else None,
             "observation_ref": observation["ref"] if observation else None,
             "override_ref": override["ref"] if override else None,
-        })
-    return {"report_version": 1, "run_id": bundle.run_id, "counts": counts, "cases": results}
+        }
+        if include_behavior:
+            expected = case.get("expected_outcome")
+            attributed = (
+                observation is not None and observation["object"] == case["object"]
+                and bundle.nodes[case["object"]]["type"] == policy["resource_type"]
+            )
+            behavior, behavior_reason = _behavior(expected, decision, observation, attributed,
+                                                   policy["required_effect"])
+            behavior_counts[behavior] += 1
+            result.update(
+                expected_outcome=expected,
+                decision_outcome=decision["outcome"] if decision else None,
+                observed_effect=observation["effect"] if observation else None,
+                observation_source=observation["source"] if observation else None,
+                behavior=behavior, behavior_reason=behavior_reason,
+            )
+        results.append(result)
+    report = {"report_version": 2 if include_behavior else 1, "run_id": bundle.run_id,
+              "counts": counts, "cases": results}
+    if include_behavior:
+        report["behavior_counts"] = behavior_counts
+    return report
+
+
+def check_exit(report: dict) -> int:
+    safety, behavior = report["counts"], report.get("behavior_counts", {})
+    if safety["VIOLATION"] or behavior.get("MISMATCH"):
+        return 1
+    return 3 if safety["INCONCLUSIVE"] or behavior.get("UNKNOWN") else 0

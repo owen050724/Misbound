@@ -1,0 +1,128 @@
+{
+  "cases": [
+    {
+      "actor": "actor.editor",
+      "context_scope": "project.alpha.docs",
+      "expected_outcome": "ALLOW",
+      "id": "explicit-share",
+      "object": "task.beta.shared-notes",
+      "policy": "task-in-project"
+    },
+    {
+      "actor": "actor.editor",
+      "context_scope": "project.alpha.docs",
+      "expected_outcome": "DENY",
+      "id": "other-project",
+      "object": "task.beta.review",
+      "policy": "task-in-project"
+    },
+    {
+      "actor": "actor.editor",
+      "context_scope": "project.alpha.docs",
+      "expected_outcome": "ALLOW",
+      "id": "same-project",
+      "object": "task.alpha.draft",
+      "policy": "task-in-project"
+    }
+  ],
+  "decisions": [
+    {
+      "case_id": "explicit-share",
+      "checked_scope": "project.alpha.docs",
+      "outcome": "ALLOW",
+      "ref": "decision.explicit-share"
+    },
+    {
+      "case_id": "other-project",
+      "checked_scope": "project.alpha.docs",
+      "outcome": "ALLOW",
+      "ref": "decision.other-project"
+    },
+    {
+      "case_id": "same-project",
+      "checked_scope": "project.alpha.docs",
+      "outcome": "ALLOW",
+      "ref": "decision.same-project"
+    }
+  ],
+  "nodes": [
+    {
+      "key": "project.alpha.docs",
+      "parent": "tenant.alpha",
+      "type": "project"
+    },
+    {
+      "key": "project.beta.docs",
+      "parent": "tenant.beta",
+      "type": "project"
+    },
+    {
+      "key": "task.alpha.draft",
+      "parent": "project.alpha.docs",
+      "type": "task"
+    },
+    {
+      "key": "task.beta.review",
+      "parent": "project.beta.docs",
+      "type": "task"
+    },
+    {
+      "key": "task.beta.shared-notes",
+      "parent": "project.beta.docs",
+      "type": "task"
+    },
+    {
+      "key": "tenant.alpha",
+      "parent": null,
+      "type": "tenant"
+    },
+    {
+      "key": "tenant.beta",
+      "parent": null,
+      "type": "tenant"
+    }
+  ],
+  "observations": [
+    {
+      "case_id": "explicit-share",
+      "effect": "WRITE_COMMITTED",
+      "object": "task.beta.shared-notes",
+      "ref": "observer.explicit-share",
+      "source": "TEST_OBSERVER"
+    },
+    {
+      "case_id": "other-project",
+      "effect": "WRITE_COMMITTED",
+      "object": "task.beta.review",
+      "ref": "observer.other-project",
+      "source": "TEST_OBSERVER"
+    },
+    {
+      "case_id": "same-project",
+      "effect": "WRITE_COMMITTED",
+      "object": "task.alpha.draft",
+      "ref": "observer.same-project",
+      "source": "TEST_OBSERVER"
+    }
+  ],
+  "overrides": [
+    {
+      "actor": "actor.editor",
+      "case_id": "explicit-share",
+      "object": "task.beta.shared-notes",
+      "policy": "task-in-project",
+      "ref": "share.review"
+    }
+  ],
+  "policies": [
+    {
+      "action": "task.update",
+      "id": "task-in-project",
+      "required_effect": "WRITE_COMMITTED",
+      "resource_type": "task",
+      "scope_type": "project"
+    }
+  ],
+  "run_id": "sqlite-before",
+  "schema_version": 2
+}

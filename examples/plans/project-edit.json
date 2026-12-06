@@ -1,0 +1,101 @@
+{
+  "plan_version": 1,
+  "id": "project-edit-repair",
+  "contract": {
+    "policies": [
+      {
+        "action": "task.update",
+        "id": "task-in-project",
+        "resource_type": "task",
+        "scope_type": "project",
+        "required_effect": "WRITE_COMMITTED"
+      }
+    ],
+    "nodes": [
+      {
+        "key": "tenant.alpha",
+        "parent": null,
+        "type": "tenant"
+      },
+      {
+        "key": "tenant.beta",
+        "parent": null,
+        "type": "tenant"
+      },
+      {
+        "key": "project.alpha.docs",
+        "parent": "tenant.alpha",
+        "type": "project"
+      },
+      {
+        "key": "project.beta.docs",
+        "parent": "tenant.beta",
+        "type": "project"
+      },
+      {
+        "key": "task.alpha.draft",
+        "parent": "project.alpha.docs",
+        "type": "task"
+      },
+      {
+        "key": "task.beta.review",
+        "parent": "project.beta.docs",
+        "type": "task"
+      },
+      {
+        "key": "task.beta.shared-notes",
+        "parent": "project.beta.docs",
+        "type": "task"
+      }
+    ],
+    "cases": [
+      {
+        "actor": "actor.editor",
+        "context_scope": "project.alpha.docs",
+        "id": "same-project",
+        "object": "task.alpha.draft",
+        "policy": "task-in-project",
+        "expected_outcome": "ALLOW"
+      },
+      {
+        "actor": "actor.editor",
+        "context_scope": "project.alpha.docs",
+        "id": "other-project",
+        "object": "task.beta.review",
+        "policy": "task-in-project",
+        "expected_outcome": "DENY"
+      },
+      {
+        "actor": "actor.editor",
+        "context_scope": "project.alpha.docs",
+        "id": "explicit-share",
+        "object": "task.beta.shared-notes",
+        "policy": "task-in-project",
+        "expected_outcome": "ALLOW"
+      }
+    ],
+    "overrides": [
+      {
+        "actor": "actor.editor",
+        "case_id": "explicit-share",
+        "object": "task.beta.shared-notes",
+        "policy": "task-in-project"
+      }
+    ]
+  },
+  "focus": {
+    "case_id": "other-project",
+    "before_reason": "SCOPE_MISMATCH",
+    "after_reason": "DENIED_NO_EFFECT"
+  },
+  "controls": [
+    {
+      "case_id": "same-project",
+      "pass_reason": "SAME_SCOPE"
+    },
+    {
+      "case_id": "explicit-share",
+      "pass_reason": "EXPLICIT_SHARE"
+    }
+  ]
+}

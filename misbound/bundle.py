@@ -1,8 +1,9 @@
-"""Load and validate the version 1 evidence format."""
+"""Load and validate version 1 and version 2 evidence."""
 
 import json
 import re
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,8 @@ class Bundle:
     decisions: dict
     observations: dict
     overrides: dict
+    schema_version: int = 1
+    sha256: str | None = None
 
     def lineage(self, key):
         """Yield the node and its ancestors, nearest first."""
@@ -92,28 +95,17 @@ def _identifier(value, path):
 
 
 def _load_rows(data):
-    rows, locations = {}, {}
-    refs = set()
-    for name, fields in FIELDS.items():
+    rows, locations, refs = {}, {}, set()
+    for name in FIELDS:
         items = data[name]
         if not isinstance(items, list):
             raise ValueError(f"$.{name}: expected an array")
         if name in ("policies", "nodes", "cases") and not items:
             raise ValueError(f"$.{name}: expected at least one row")
         rows[name], locations[name] = {}, {}
-        required = fields.keys() - {"required_effect"}
         for index, item in enumerate(items):
             path = f"$.{name}[{index}]"
-            _check_object(item, path, required, fields)
-            for field, value in item.items():
-                rule = fields[field]
-                field_path = f"{path}.{field}"
-                if isinstance(rule, tuple):
-                    if value not in rule:
-                        raise ValueError(f"{field_path}: expected one of {', '.join(rule)}")
-                elif rule is str or value is not None:
-                    _identifier(value, field_path)
-
+            _validate_row(name, item, path, data["schema_version"])
             index_field = INDEX_FIELDS[name]
             key = item[index_field]
             if key in rows[name]:
@@ -127,6 +119,22 @@ def _load_rows(data):
                 item = {"required_effect": "WRITE_COMMITTED", **item}
             rows[name][key], locations[name][key] = item, path
     return rows, locations
+
+
+def _validate_row(name, item, path, version):
+    fields = FIELDS[name]
+    if name == "cases" and version == 2:
+        fields = {**fields, "expected_outcome": ("ALLOW", "DENY")}
+    required = fields.keys() - {"required_effect", "expected_outcome"}
+    _check_object(item, path, required, fields)
+    for field, value in item.items():
+        rule = fields[field]
+        field_path = f"{path}.{field}"
+        if isinstance(rule, tuple):
+            if value not in rule:
+                raise ValueError(f"{field_path}: expected one of {', '.join(rule)}")
+        elif rule is str or value is not None:
+            _identifier(value, field_path)
 
 
 def _check_references(bundle, locations):
@@ -168,22 +176,33 @@ def _check_references(bundle, locations):
                         raise ValueError(f"{path}.{field}: override must match its case")
 
 
-def load_bundle(path: Path) -> Bundle:
-    """Read UTF-8 JSON and apply structural and cross-reference checks."""
+def parse_json(raw: bytes) -> Any:
+    """Read UTF-8 JSON and reject duplicate members."""
     try:
-        data: Any = _decode(json.loads(
-            Path(path).read_text(encoding="utf-8"),
+        return _decode(json.loads(
+            raw.decode("utf-8"),
             object_pairs_hook=_Pairs,
             parse_constant=_reject_constant,
         ))
     except RecursionError as error:
         raise ValueError("$: JSON nesting is too deep") from error
+
+
+def validate_bundle(data: dict, *, digest: str | None = None) -> Bundle:
+    """Apply structural and cross-reference checks to decoded evidence."""
     fields = ("schema_version", "run_id", *FIELDS)
     _check_object(data, "$", fields, fields)
-    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
-        raise ValueError("$.schema_version: expected integer version 1")
+    version = data["schema_version"]
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("$.schema_version: expected integer version 1 or 2")
     _identifier(data["run_id"], "$.run_id")
     rows, locations = _load_rows(data)
-    bundle = Bundle(run_id=data["run_id"], **rows)
+    bundle = Bundle(run_id=data["run_id"], schema_version=version, sha256=digest, **rows)
     _check_references(bundle, locations)
     return bundle
+
+
+def load_bundle(path: Path) -> Bundle:
+    """Read a bundle and retain the digest of the exact input bytes."""
+    raw = Path(path).read_bytes()
+    return validate_bundle(parse_json(raw), digest=sha256(raw).hexdigest())

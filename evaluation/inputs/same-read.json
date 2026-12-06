@@ -1,0 +1,58 @@
+{
+  "schema_version": 2,
+  "run_id": "same-read",
+  "policies": [
+    {
+      "id": "task-policy",
+      "action": "task.read",
+      "scope_type": "project",
+      "resource_type": "task",
+      "required_effect": "READ_RETURNED"
+    }
+  ],
+  "nodes": [
+    {
+      "key": "project.a",
+      "type": "project",
+      "parent": null
+    },
+    {
+      "key": "project.b",
+      "type": "project",
+      "parent": null
+    },
+    {
+      "key": "task.sample",
+      "type": "task",
+      "parent": "project.a"
+    }
+  ],
+  "cases": [
+    {
+      "id": "same-read",
+      "policy": "task-policy",
+      "actor": "actor.member",
+      "context_scope": "project.a",
+      "object": "task.sample",
+      "expected_outcome": "ALLOW"
+    }
+  ],
+  "decisions": [
+    {
+      "case_id": "same-read",
+      "ref": "case.decision",
+      "outcome": "ALLOW",
+      "checked_scope": "project.a"
+    }
+  ],
+  "observations": [
+    {
+      "case_id": "same-read",
+      "ref": "case.observation",
+      "object": "task.sample",
+      "effect": "READ_RETURNED",
+      "source": "TEST_OBSERVER"
+    }
+  ],
+  "overrides": []
+}

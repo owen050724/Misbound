@@ -1,67 +1,91 @@
-# Misbound
+# Misbound 0.2
 
-**Misbound checks whether the scope authorized by a multi-tenant application matches the ownership of the object it actually read or changed.**
+**Misbound helps developers of multi-tenant apps verify that a permission check matches the object their integration test actually read or changed.**
 
-Misbound reads evidence from integration tests in CI. It joins the application's final authorization decision with an independent observation of the resulting read or write, then checks the object's ownership against a snapshot. Each verdict points to the decision and observation that support it.
+A reviewed plan identifies the cases that must run. Misbound joins each final authorization decision with an independent observation of the application's effect. It can confirm that a repair blocks an out-of-scope edit, preserves legitimate editing and sharing, and has evidence for all planned cases.
 
-## Quick start
+## Run the SQLite demo
 
-Run from the repository root with Python 3.11 or later. The CLI uses the Python standard library.
+Run from the repository root with Python 3.11 or later. The demo uses a temporary SQLite database and the standard library.
 
 ```sh
-python3 -m misbound demo --out build/demo
+python3 -m misbound demo --engine sqlite --out build/demo
 ```
 
-The demo runs the same three integration cases against two in-memory versions of a sample project/task application. The test observer reads task revisions before and after each edit. Both versions exercise a normal edit and an explicit share. In the third case, the first version permits a write to a task owned by another project. The corrected version denies the edit, and the observer confirms that the task revision holds steady.
+| Scenario | What the demo confirms | Verification |
+| --- | --- | --- |
+| Corrected behavior | One scope violation resolves. Normal editing and approved sharing still succeed. | `VERIFIED` · 3/3 evidenced |
+| All edits denied | The out-of-scope edit stops. Normal editing and approved sharing both regress. | `BLOCKED` · 2 functional regressions |
+| Observer unavailable | The planned case ran and its decision was recorded. Its effect could not be confirmed. | `INSUFFICIENT` · 3/3 declared, 2/3 evidenced |
+| Same test missing from both runs | The reviewed plan still lists the approved-share case. | `INSUFFICIENT` · 2/3 declared and evidenced |
 
-| Case | Before | After | Comparison |
-| --- | --- | --- | --- |
-| Same project | PASS | PASS | STABLE_PASS |
-| Other project | VIOLATION | PASS | RESOLVED |
-| Explicit share | PASS | PASS | STABLE_PASS |
+The transaction experiment reports `ALLOW / saved` for both runs. The independent reader finds revision **0 → 1** after commit and **0 → 0** after rollback. The planned edit matches its expected outcome only in the first run. With the observer removed, the functional result is unknown in both.
 
-Open `build/demo/before/report.html` and `build/demo/after/report.html` to inspect the two runs. The demo also writes `build/demo/diff/diff.json` and the input bundles for both runs.
+![Actual CLI output showing two missing-evidence scenarios and the commit and rollback experiment](docs/misbound-0.2-demo.png)
+
+Open these files after the demo.
+
+- `build/demo/verify/verification.html` shows the reviewed repair and all three cases.
+- `build/demo/diff-deny-all/diff.html` shows the two functional regressions beside the resolved scope violation.
+- `build/demo/verify-case-missing/verification.html` shows the missing shared-edit test by ID.
+- `build/demo/commit-rollback/experiment.html` shows the independent state observations and the results with those observations removed.
+
+## Use it in an existing integration test
+
+Declare stable case IDs, policies and object ownership in test setup. Record the final decision at the application's permission check. From the test, independently observe the returned object or committed write. For writes, the SQLite example reads state after the transaction ends using a separate connection. When an observer fails, retain the case and omit its observation.
+
+```python
+from pathlib import Path
+from misbound.recorder import Recorder
+
+record = Recorder(run_id="local-tests")
+record.policy(id="edit", action="task.update", scope_type="project", resource_type="task")
+record.node(key="project.alpha", type="project", parent=None)
+record.node(key="task.draft", type="task", parent="project.alpha")
+record.case(id="edit-draft", policy="edit", actor="editor", context_scope="project.alpha",
+            object="task.draft", expected_outcome="ALLOW")
+
+# In the final decision callback, with the scope the application actually checked:
+record.decision(case_id="edit-draft", ref="decision.edit", outcome="ALLOW",
+                checked_scope="project.alpha")
+# After an independent test observer has confirmed the committed write:
+record.observe(case_id="edit-draft", ref="audit.edit", object="task.draft",
+               effect="WRITE_COMMITTED")
+record.export(Path("build/evidence.json"))
+```
+
+The callback and observer calls above demonstrate record serialization. The [SQLite demo source](misbound/sqlite_demo.py) shows how to supply those values from actual test execution.
 
 ```sh
+python3 -m misbound check build/evidence.json --out build/results
 python3 -m misbound compare build/demo/before.json build/demo/after.json --out build/diff
-python3 -m misbound check examples/misbound-example.json --out build/sample
+python3 -m misbound verify --plan examples/plans/project-edit.json \
+  --before build/demo/before.json --after build/demo/after.json --out build/verification
 ```
 
-The sample `check` exits with code **1** and writes both HTML and JSON reports.
+The [v2 example](examples/misbound-example-v2.json) and [schema](schemas/misbound-bundle-v2.schema.json) describe the evidence format. The [reviewed plan](examples/plans/project-edit.json) is a separate input. Keep it in a reviewed revision and generate the run bundles in the test environment. Use identifiers you can safely publish, and use globally unique object keys when local IDs repeat across tenants.
 
-| Case | Verdict | Reason |
-| --- | --- | --- |
-| `same-project` | PASS | `SAME_SCOPE` |
-| `other-project` | VIOLATION | `SCOPE_MISMATCH` |
-| `missing-evidence` | INCONCLUSIVE | `EFFECT_MISSING` |
+`check` grades security and expected behavior for the current run. `compare` explains changes under the same test contract. `verify` also checks which planned cases were observed and whether a named repair and its controls were satisfied. Its SHA-256 values identify the exact input files.
 
-![Captured Misbound CLI output showing sample verdicts and the resolved demo case](docs/demo-output.png)
+| Exit | Meaning |
+| --- | --- |
+| 0 | The requested checks pass |
+| 1 | A violation, functional mismatch or confirmed regression blocks the requested result |
+| 2 | Invalid input or I/O error |
+| 3 | Evidence is missing or an expected comparison could not be established |
 
-## Run it in CI
+Version 1 bundles retain the original JSON and exit-code contracts. Version 2 adds functional expectations. The legacy in-memory demo remains available with `python3 -m misbound demo --out build/legacy`.
 
-1. Declare a policy and stable case IDs in the test harness. Export object keys and parent keys from the test fixtures or a trusted data snapshot. For example, a `task.update` policy can require the task's parent project to match the authorized project.
-2. Export one final authorization decision per case. Record the scope that the application actually checked in `checked_scope`.
-3. Independently observe the returned test object, committed write, or confirmed absence of an effect. Join the observation to the decision by case ID. If the observer is unavailable, omit its row and keep the case in the bundle.
-4. Run `python3 -m misbound check path/to/evidence.json --out build/misbound` and retain its HTML and JSON outputs as CI artifacts. Store a baseline evidence bundle if the pipeline also compares runs.
-
-Use the [example bundle](examples/misbound-example.json) as a starting point and the [input schema](schemas/misbound-bundle.schema.json) to validate field names and types. The loader also checks duplicate IDs, references, and parent cycles. Keep test data anonymous and use opaque IDs when local identifiers can repeat across tenants. For shared resources, add an approved exception with the same case, policy, actor, and object.
-
-A verdict applies to the recorded case and the quality of its evidence. Missing evidence produces `INCONCLUSIVE`. A comparison marks a case `NOT_COMPARABLE` when evidence is missing or its inputs, policy, ownership, or exception have changed.
-
-| Exit | `check` | `compare` |
-| --- | --- | --- |
-| 0 | All cases passed | All cases comparable; no new or persistent violations |
-| 1 | At least one violation | At least one new or persistent violation |
-| 2 | Input or output error | Input or output error |
-| 3 | Inconclusive case, with no violations | Incomparable case, with no new or persistent violations |
-
-## Tests
+## Tests, benchmark and CI
 
 ```sh
 python3 -m unittest discover -s tests -v
+python3 -m misbound benchmark --out build/eval
 ```
 
-The suite covers verdicts and reason codes, data validation, sharing, reading and writing, deterministic reports, comparison, and the demo through the CLI.
+Misbound matched the predeclared labels on all 10 [synthetic cases](evaluation/labels.csv). Its security results were 5 passes, 2 violations and 3 inconclusive. A minimal baseline that merely checks for the presence of a final decision missed the two labelled violations. This experiment measures the supplied evidence cases. The research disclosures below provide background.
+
+The [CI workflow](.github/workflows/misbound.yml) runs the SQLite demo, benchmark, current evidence check, baseline comparison and reviewed-plan verification. It uploads reports for diagnosis even when a gate fails.
 
 ## Research background
 
@@ -89,6 +113,7 @@ All three ToolJet CVE records below credit `owen050724` as reporter and list `3.
 
 ## References
 
+- [AuthZest](https://github.com/casing1/authzest) informed the use of reviewed expectations and evidence-backed result summaries. Misbound uses its own object model, SQLite observer and repair verification.
 - ResolverScope informed the use of synthetic fixtures and evidence-aware comparison. Misbound's evidence format, analyzer, reports, and demo were implemented for this project.
 - [RESTler resource hierarchy checker](https://github.com/microsoft/restler-fuzzer/blob/main/docs/user-guide/Checkers.md#resourcehierarchychecker) and [AuthzTrace](https://pypi.org/project/authztrace/#the-contract) are related approaches to testing resource hierarchies. Misbound consumes the final decision and independent effect already emitted by an integration test.
 - [OWASP API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) describes the wider class of object authorization failures.

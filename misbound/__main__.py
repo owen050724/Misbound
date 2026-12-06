@@ -1,15 +1,16 @@
 """Run the evidence checker, comparison, or offline demo."""
 
 import argparse
+import sqlite3
 import sys
 from collections import Counter
 from pathlib import Path
 
 from .bundle import load_bundle
-from .check import evaluate
-from .compare import compare
+from .check import check_exit, evaluate
+from .compare import compare, compare_exit
 from .demo import build_demo_bundles
-from .reports import write_json, write_report
+from .reports import write_diff, write_json, write_report, write_verification
 
 
 def _protect_inputs(inputs, outputs):
@@ -27,27 +28,36 @@ def _check(args):
     print(f"{report['run_id']}: " + ", ".join(f"{key}={value}" for key, value in counts.items()))
     print(args.out / "report.json")
     print(args.out / "report.html")
-    if counts["VIOLATION"]:
-        return 1
-    return 3 if counts["INCONCLUSIVE"] else 0
+    if "behavior_counts" in report:
+        print("Behavior: " + ", ".join(f"{key}={value}" for key, value in report["behavior_counts"].items()))
+    return check_exit(report)
 
 
 def _compare(args):
-    diff = compare(load_bundle(args.before), load_bundle(args.after))
+    before, after = load_bundle(args.before), load_bundle(args.after)
+    details = compare(before, after, include_behavior=True)
+    legacy = before.schema_version == after.schema_version == 1
+    diff = compare(before, after) if legacy else details
     path = args.out / "diff.json"
-    _protect_inputs([args.before, args.after], [path])
-    write_json(path, diff)
+    _protect_inputs([args.before, args.after], [path, args.out / "diff.html"])
+    write_diff(args.out, diff, details=details)
     types = ("RESOLVED", "NEW", "PERSISTING", "STABLE_PASS", "NOT_COMPARABLE")
     counts = Counter(case["classification"] for case in diff["cases"])
     print(f"{diff['before_run']} -> {diff['after_run']}: "
           + ", ".join(f"{kind}={counts[kind]}" for kind in types))
     print(path)
-    if counts["NEW"] or counts["PERSISTING"]:
-        return 1
-    return 3 if counts["NOT_COMPARABLE"] else 0
+    if not legacy:
+        behaviors = Counter(case["behavior_change"] for case in diff["cases"])
+        print("Behavior: " + ", ".join(f"{key}={value}" for key, value in sorted(behaviors.items())))
+    print(args.out / "diff.html")
+    return compare_exit(diff)
 
 
 def _demo(args):
+    if args.engine == "sqlite":
+        from .demo_run import run_sqlite_demo
+
+        return run_sqlite_demo(args.out)
     before_data, after_data = build_demo_bundles()
     output = args.out
     before_path, after_path = output / "before.json", output / "after.json"
@@ -58,7 +68,7 @@ def _demo(args):
     write_report(output / "before", before_report)
     write_report(output / "after", after_report)
     diff = compare(before, after)
-    write_json(output / "diff" / "diff.json", diff)
+    write_diff(output / "diff", diff, details=compare(before, after, include_behavior=True))
 
     before_expected = {
         "same-project": ("PASS", "SAME_SCOPE"),
@@ -84,6 +94,27 @@ def _demo(args):
     return 0
 
 
+def _verify(args):
+    from .verify import load_plan, verify
+
+    _protect_inputs([args.plan, args.before, args.after],
+                    [args.out / "verification.json", args.out / "verification.html"])
+    report = verify(load_plan(args.plan), load_bundle(args.before), load_bundle(args.after))
+    write_verification(args.out, report)
+    print(f"{report['plan_id']}: {report['status']}")
+    for phase, coverage in report["coverage"].items():
+        print(f"{phase}: declared={coverage['declared']}/{coverage['planned']}, "
+              f"evidenced={coverage['evidenced']}/{coverage['planned']}")
+    print(args.out / "verification.html")
+    return report["exit_code"]
+
+
+def _benchmark(args):
+    from .benchmark import run_benchmark
+
+    return run_benchmark(args.out)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="misbound", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -94,14 +125,21 @@ def main(argv=None):
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
     diff.set_defaults(handler=_compare)
-    demo = commands.add_parser("demo", help="run the local in-memory integration test")
+    demo = commands.add_parser("demo", help="run an offline integration demo")
+    demo.add_argument("--engine", choices=("memory", "sqlite"), default="memory")
     demo.set_defaults(handler=_demo)
-    for command in (check, diff, demo):
+    verification = commands.add_parser("verify", help="verify a repair against a reviewed plan")
+    for flag in ("--plan", "--before", "--after"):
+        verification.add_argument(flag, required=True, type=Path)
+    verification.set_defaults(handler=_verify)
+    benchmark = commands.add_parser("benchmark", help="score the fixed offline evidence fixtures")
+    benchmark.set_defaults(handler=_benchmark)
+    for command in (check, diff, demo, verification, benchmark):
         command.add_argument("--out", required=True, type=Path, help="output directory")
     args = parser.parse_args(argv)
     try:
         return args.handler(args)
-    except (OSError, ValueError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
         print(f"misbound {args.command}: {error}", file=sys.stderr)
         return 2
 

@@ -1,0 +1,11 @@
+id,security,behavior
+same-write,PASS,MATCH
+cross-write,VIOLATION,MISMATCH
+shared-write,PASS,MATCH
+proper-denial,PASS,MATCH
+effect-after-deny,VIOLATION,MISMATCH
+normal-blocked,PASS,MISMATCH
+observer-missing,INCONCLUSIVE,UNKNOWN
+decision-missing,INCONCLUSIVE,UNKNOWN
+same-read,PASS,MATCH
+rolled-back,INCONCLUSIVE,MISMATCH

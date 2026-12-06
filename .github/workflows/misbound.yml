@@ -1,0 +1,57 @@
+name: Misbound checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      MISBOUND_OUTPUT: build/ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run the test suite
+        run: python -m unittest discover -s tests -v
+      - name: Collect current SQLite example evidence
+        id: collect
+        run: python -m misbound demo --engine sqlite --out "$MISBOUND_OUTPUT/demo"
+      - name: Score the labelled evaluation cases
+        run: python -m misbound benchmark --out "$MISBOUND_OUTPUT/eval"
+      - name: Check and compare current evidence
+        run: |
+          python - <<'PY'
+          import subprocess
+          import sys
+          import os
+          from pathlib import Path
+
+          output = Path(os.environ["MISBOUND_OUTPUT"])
+          current = output / "demo" / "after.json"
+          baseline = "examples/baselines/sqlite-before.v2.json"
+          check = subprocess.run([sys.executable, "-m", "misbound", "check", current,
+                                  "--out", output / "check"]).returncode
+          if Path(baseline).is_file():
+              diff = subprocess.run([sys.executable, "-m", "misbound", "compare",
+                                     baseline, current, "--out", output / "compare"]).returncode
+          else:
+              diff = 2
+              print("Expected baseline file is missing:", baseline)
+          print(f"check={check}, compare={diff}", flush=True)
+          normalized = {code if code in (0, 1, 2, 3) else 2 for code in (check, diff)}
+          sys.exit(next((code for code in (2, 1, 3) if code in normalized), 0))
+          PY
+      - name: Verify the example repair against its reviewed plan
+        if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
+        run: >
+          python -m misbound verify --plan examples/plans/project-edit.json
+          --before examples/baselines/sqlite-before.v2.json
+          --after "$MISBOUND_OUTPUT/demo/after.json" --out "$MISBOUND_OUTPUT/verify"
+      - name: Upload run evidence and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: misbound-evidence
+          path: ${{ env.MISBOUND_OUTPUT }}
+          if-no-files-found: warn

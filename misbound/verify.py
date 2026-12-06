@@ -15,6 +15,7 @@ class ReviewedPlan:
     focus_id: str
     controls: dict[str, str]
     sha256: str
+    focus_before_reason: str = "SCOPE_MISMATCH"
 
 
 def _require_fields(value, fields, path):
@@ -62,8 +63,11 @@ def load_plan(path: Path) -> ReviewedPlan:
     focus_case = _plan_case(contract, focus_id, "DENY", "$.focus.case_id")
     if contract.policies[focus_case["policy"]]["required_effect"] != "WRITE_COMMITTED":
         raise ValueError("$.focus.case_id: expected a write policy")
-    if (focus["before_reason"], focus["after_reason"]) != ("SCOPE_MISMATCH", "DENIED_NO_EFFECT"):
-        raise ValueError("$.focus: expected SCOPE_MISMATCH and DENIED_NO_EFFECT")
+    before_reason = focus["before_reason"]
+    if before_reason not in ("SCOPE_MISMATCH", "SAME_SCOPE"):
+        raise ValueError("$.focus.before_reason: expected SCOPE_MISMATCH or SAME_SCOPE")
+    if focus["after_reason"] != "DENIED_NO_EFFECT":
+        raise ValueError("$.focus.after_reason: expected DENIED_NO_EFFECT")
 
     if not isinstance(data["controls"], list) or not data["controls"]:
         raise ValueError("$.controls: expected at least one control")
@@ -81,7 +85,8 @@ def load_plan(path: Path) -> ReviewedPlan:
         controls[identifier] = reason
     if {focus_id, *controls} != contract.cases.keys():
         raise ValueError("$.contract.cases: every case must be assigned exactly one role")
-    return ReviewedPlan(data["id"], contract, focus_id, controls, sha256(raw).hexdigest())
+    return ReviewedPlan(data["id"], contract, focus_id, controls, sha256(raw).hexdigest(),
+                        focus_before_reason=before_reason)
 
 
 def _reason(code, phase, field):
@@ -123,10 +128,12 @@ def _inspect(plan, bundle, case_id, report, phase):
     return not reasons, reasons
 
 
-def _assertions(row, phase, focus, pass_reason, evidenced):
+def _assertions(row, phase, baseline_reason, pass_reason, evidenced):
     """Explain required outcomes after a case has been matched to its plan."""
-    if phase == "before" and focus:
-        if evidenced and (row["verdict"], row["reason"]) != ("VIOLATION", "SCOPE_MISMATCH"):
+    if phase == "before" and baseline_reason is not None:
+        # Both accepted reasons require an allowed, committed write to the observed object.
+        # The application may have checked its correct scope and still violated the planned denial.
+        if evidenced and (row["reason"], row["behavior"]) != (baseline_reason, "MISMATCH"):
             return [_reason("BASELINE_NOT_ESTABLISHED", phase, "reason")]
         return []
 
@@ -156,6 +163,7 @@ def verify(plan: ReviewedPlan, before: Bundle, after: Bundle) -> dict:
     definite = {"BEHAVIOR_MISMATCH", "SECURITY_VIOLATION", "REQUIRED_REASON_MISMATCH"}
     for case_id in sorted(planned):
         focus = case_id == plan.focus_id
+        baseline_reason = plan.focus_before_reason if focus else None
         pass_reason = "DENIED_NO_EFFECT" if focus else plan.controls[case_id]
         stage_rows = {phase: rows.get(case_id, {}).get(phase) for phase in phases}
         case_reasons = []
@@ -165,7 +173,7 @@ def verify(plan: ReviewedPlan, before: Bundle, after: Bundle) -> dict:
             evidence[phase] += observed
             case_reasons.extend(reasons)
             if report is not None and not any(reason["code"] == "PLAN_DRIFT" for reason in reasons):
-                case_reasons.extend(_assertions(report, phase, focus, pass_reason, observed))
+                case_reasons.extend(_assertions(report, phase, baseline_reason, pass_reason, observed))
         contradicted = any(r["phase"] == "after" and r["code"] in definite for r in case_reasons)
         cases.append({
             "id": case_id,

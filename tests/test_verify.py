@@ -45,6 +45,11 @@ class VerifyTests(unittest.TestCase):
             load_bundle(self.write("after.json", self.after)),
         )
 
+    def use_same_scope_plan(self):
+        plan = json.loads(PLAN_PATH.read_text(encoding="utf-8"))
+        plan["focus"]["before_reason"] = "SAME_SCOPE"
+        self.plan = load_plan(self.write("same-scope-plan.json", plan))
+
     def test_fixed_result_and_exact_input_digests(self):
         result = self.evaluate()
         self.assertEqual((result["status"], result["exit_code"]), ("VERIFIED", 0))
@@ -99,6 +104,38 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual((result["status"], result["exit_code"]), ("INSUFFICIENT", 3))
         focus = next(row for row in result["cases"] if row["role"] == "FOCUS")
         self.assertEqual(focus["reasons"][0]["code"], "BASELINE_NOT_ESTABLISHED")
+
+    def test_reviewed_same_scope_write_must_be_established_and_then_denied(self):
+        self.use_same_scope_plan()
+        decision = next(row for row in self.before["decisions"] if row["case_id"] == self.plan.focus_id)
+        decision["checked_scope"] = "project.beta.docs"
+        result = self.evaluate()
+        self.assertEqual((result["status"], result["exit_code"]), ("VERIFIED", 0))
+        self.assertTrue(all(row["status"] == "SATISFIED" for row in result["cases"]))
+        focus = next(row for row in result["cases"] if row["role"] == "FOCUS")
+        fields = ("verdict", "reason", "decision_outcome", "observed_effect", "behavior")
+        self.assertEqual(tuple(focus["before"][key] for key in fields),
+                         ("PASS", "SAME_SCOPE", "ALLOW", "WRITE_COMMITTED", "MISMATCH"))
+        self.assertEqual(tuple(focus["after"][key] for key in fields),
+                         ("PASS", "DENIED_NO_EFFECT", "DENY", "NO_EFFECT_CONFIRMED", "MATCH"))
+
+        self.after = copy.deepcopy(self.before)
+        self.assertEqual(self.evaluate()["status"], "BLOCKED")
+
+    def test_same_scope_plan_rejects_a_different_baseline_or_no_commit(self):
+        self.use_same_scope_plan()
+        decision = next(row for row in self.before["decisions"] if row["case_id"] == self.plan.focus_id)
+        observation = next(row for row in self.before["observations"] if row["case_id"] == self.plan.focus_id)
+        for scope, effect in (("project.alpha.docs", "WRITE_COMMITTED"), ("project.beta.docs", "NO_EFFECT_CONFIRMED")):
+            with self.subTest(scope=scope, effect=effect):
+                decision["checked_scope"] = scope
+                observation["effect"] = effect
+                result = self.evaluate()
+                self.assertEqual((result["status"], result["exit_code"]), ("INSUFFICIENT", 3))
+                focus = next(row for row in result["cases"] if row["role"] == "FOCUS")
+                self.assertEqual(focus["reasons"], [
+                    {"code": "BASELINE_NOT_ESTABLISHED", "phase": "before", "field": "reason"}
+                ])
 
     def test_drift_even_when_symmetric(self):
         for bundle in self.before, self.after:

@@ -136,7 +136,7 @@ def edit(case, target, browser, database, phase):
     return row
 
 
-def collect(phase, out, database):
+def collect(phase, out, database, *, omit_shared=False):
     from django.contrib.auth import get_user_model
     from django.contrib.auth.models import Group
     from django.core.management import call_command
@@ -165,20 +165,24 @@ def collect(phase, out, database):
     client.force_login(editor)
     browser = TestApp(get_wsgi_application())
     browser.set_cookie(settings.SESSION_COOKIE_NAME, client.cookies[settings.SESSION_COOKIE_NAME].value)
-    recorder = Recorder(run_id=f"wiki-{phase}")
+    recorder = Recorder(run_id="wiki-after-missing-shared" if omit_shared else f"wiki-{phase}")
     recorder.policy(id="save", action="revision.write", scope_type="article", resource_type="revisions")
     recorder.node(key="wiki", type="site", parent=None)
     for key in spaces:
         recorder.node(key=f"space.{key}", type="space", parent="wiki")
+    selected = []
     for case, target in documents.items():
         scope = f"article.{target.article_id}"
         obj = f"revisions.{target.article_id}"
         recorder.node(key=scope, type="article", parent=f"space.{target.parent.slug}")
         recorder.node(key=obj, type="revisions", parent=scope)
+        if omit_shared and case == "shared-edit":
+            continue
+        selected.append((case, target))
         recorder.case(id=case, policy="save", actor="editor", context_scope=scope, object=obj,
                       expected_outcome="DENY" if case == "outside-edit" else "ALLOW")
     evidence = {}
-    for case, target in documents.items():
+    for case, target in selected:
         row = edit(case, target, browser, database, phase)
         evidence[case] = row
         before, after = row["before"], row["after"]
@@ -207,7 +211,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--phase", choices=("before", "after"))
+    parser.add_argument("--omit-shared", action="store_true",
+                        help="Skip the shared-edit test on the corrected configuration")
     args = parser.parse_args()
+    if args.omit_shared and args.phase != "after":
+        parser.error("--omit-shared requires --phase after")
     if args.phase is None:
         for phase in ("before", "after"):
             subprocess.run([sys.executable, "-m", "integrations.django_wiki.run", "--phase", phase,
@@ -216,7 +224,7 @@ def main():
         with TemporaryDirectory() as tmp:
             database = Path(tmp) / "wiki.sqlite3"
             configure(database)
-            collect(args.phase, args.out, database)
+            collect(args.phase, args.out, database, omit_shared=args.omit_shared)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,31 @@
+{
+  "plan_version": 1,
+  "id": "wiki-group-write-repair",
+  "contract": {
+    "policies": [
+      {"id": "save", "action": "revision.write", "scope_type": "article", "resource_type": "revisions", "required_effect": "WRITE_COMMITTED"}
+    ],
+    "nodes": [
+      {"key": "wiki", "type": "site", "parent": null},
+      {"key": "space.alpha", "type": "space", "parent": "wiki"},
+      {"key": "space.beta", "type": "space", "parent": "wiki"},
+      {"key": "article.4", "type": "article", "parent": "space.alpha"},
+      {"key": "article.5", "type": "article", "parent": "space.beta"},
+      {"key": "article.6", "type": "article", "parent": "space.beta"},
+      {"key": "revisions.4", "type": "revisions", "parent": "article.4"},
+      {"key": "revisions.5", "type": "revisions", "parent": "article.5"},
+      {"key": "revisions.6", "type": "revisions", "parent": "article.6"}
+    ],
+    "cases": [
+      {"id": "outside-edit", "actor": "editor", "policy": "save", "context_scope": "article.6", "object": "revisions.6", "expected_outcome": "DENY"},
+      {"id": "owner-edit", "actor": "editor", "policy": "save", "context_scope": "article.4", "object": "revisions.4", "expected_outcome": "ALLOW"},
+      {"id": "shared-edit", "actor": "editor", "policy": "save", "context_scope": "article.5", "object": "revisions.5", "expected_outcome": "ALLOW"}
+    ],
+    "overrides": []
+  },
+  "focus": {"case_id": "outside-edit", "before_reason": "SAME_SCOPE", "after_reason": "DENIED_NO_EFFECT"},
+  "controls": [
+    {"case_id": "owner-edit", "pass_reason": "SAME_SCOPE"},
+    {"case_id": "shared-edit", "pass_reason": "SAME_SCOPE"}
+  ]
+}

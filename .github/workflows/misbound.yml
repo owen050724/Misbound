@@ -123,6 +123,20 @@ jobs:
           python -m misbound compare build/django-wiki/before/bundle.json build/django-wiki/after/bundle.json --out build/django-wiki/diff
           python -m integrations.django_wiki.policy build/django-wiki
           python -m unittest integrations.django_wiki.test_policy -v
+      - name: Verify all three django-wiki edits against the reviewed plan
+        run: |
+          python -m misbound verify --plan integrations/django_wiki/reviewed-plan.json \
+            --before build/django-wiki/before/bundle.json --after build/django-wiki/after/bundle.json \
+            --out build/django-wiki/verify
+      - name: Verify the same plan with the shared edit test omitted
+        run: |
+          python -m integrations.django_wiki.run --phase after --omit-shared --out build/django-wiki/after-missing-shared
+          rc=0
+          python -m misbound verify --plan integrations/django_wiki/reviewed-plan.json \
+            --before build/django-wiki/before/bundle.json --after build/django-wiki/after-missing-shared/bundle.json \
+            --out build/django-wiki/verify-missing-shared || rc=$?
+          test "$rc" -eq 3
+          python -m unittest integrations.django_wiki.test_verify_reports -v
       - name: Upload paired evidence and reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

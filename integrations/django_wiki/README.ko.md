@@ -13,12 +13,32 @@ python3.12 -m venv .venv-wiki
 . .venv-wiki/bin/activate
 python -m pip install -r integrations/django_wiki/requirements.txt
 python -m integrations.django_wiki.run --out build/django-wiki
+WIKI=build/django-wiki
+PLAN=integrations/django_wiki/reviewed-plan.json
+python -m misbound verify --plan "$PLAN" --before "$WIKI/before/bundle.json" \
+  --after "$WIKI/after/bundle.json" --out "$WIKI/verify"
 python -m integrations.django_wiki.policy build/django-wiki
 python -m misbound compare build/django-wiki/before/bundle.json build/django-wiki/after/bundle.json --out build/django-wiki/diff
 python -m unittest integrations.django_wiki.test_policy -v
 ```
 
 `build/django-wiki/diff/diff.html`을 열면 세 문서의 수정 전후 결과를 한눈에 비교할 수 있다. `build/django-wiki/` 아래 `before/check/report.html`과 `after/check/report.html`을 열면 각 문서의 판정을 볼 수 있다. 두 디렉터리의 `observation.json`에는 앱 응답과 권한 결정, DB에서 읽은 값이 있다. `bundle.json`은 Misbound 명령에 사용하는 입력이다. `policy-comparison.json`은 정상 편집과 공유 편집이 유지됐는지, 범위 밖 편집이 차단됐는지, 실제 문서 계층과 저장 결과가 의도한 정책과 일치하는지를 종합한다.
+
+### 공유 테스트를 빼고 같은 계획으로 검증하기
+
+공통 `verify`의 판정은 `VERIFIED`(종료 코드 0)이고 수정 전후 모두 3/3이다. `build/django-wiki/verify/verification.html`에서 문서별 결과를 볼 수 있다. 미리 검토한 계획은 범위 밖 문서에 실제 쓰기가 일어난 상태(검사 대상은 맞아 `SAME_SCOPE`, 거부 정책과 어긋나 `MISMATCH`)에서 거부와 저장 효과 없음으로 바뀌어야 한다고 정한다. 소유자와 그룹 구성원의 편집은 두 실행에서 모두 성공해야 한다. `policy.py`는 앱 고유의 그룹 권한과 리비전 관찰값을 검사한다. [검증 계획](reviewed-plan.json)
+
+위 명령을 실행한 셸에서 공유 문서는 그대로 두고 수정 후의 공유 편집 테스트만 생략한다.
+
+```sh
+python -m integrations.django_wiki.run --phase after --omit-shared --out "$WIKI/after-missing-shared"
+python -m misbound verify --plan "$PLAN" --before "$WIKI/before/bundle.json" \
+  --after "$WIKI/after-missing-shared/bundle.json" --out "$WIKI/verify-missing-shared"
+```
+
+두 번째 명령은 `INSUFFICIENT`(종료 코드 3)를 반환한다. `build/django-wiki/verify-missing-shared/verification.html`에는 누락된 사례가 `shared-edit`로 표시된다. 수정 전 증거는 3/3이고 수정 후 증거는 2/3이다. CI는 이 종료 코드와 두 보고서의 판정, 그리고 같은 계획과 수정 전 기록을 사용했는지 검사한다.
+
+## 실행에서 확인한 값
 
 | 문서 | 원본 저장 성공 테스트, 수정 전 → 후 | 같은 POST의 응답 및 DB 조회 | Misbound 동작 판정, 수정 전 → 후 |
 | --- | --- | --- | --- |
@@ -39,12 +59,14 @@ python -m unittest integrations.django_wiki.test_policy -v
 | 연동 작업 | 줄 수 |
 | --- | ---: |
 | 업스트림 앱과 원본 테스트 수정 | 0 |
-| Django 설정, 편집 요청, DB 관찰 및 URL 연결 (`run.py`, `urls.py`) | 226 |
+| Django 설정, 편집 요청, DB 관찰 및 URL 연결 (`run.py`, `urls.py`) | 234 |
 | 정책 비교 (`policy.py`) | 143 |
 | 회귀 테스트 7건 (`test_policy.py`) | 73 |
+| 공통 검증 보고서 테스트 (`test_verify_reports.py`) | 63 |
+| 검토한 계획 (`reviewed-plan.json`) | 31 |
 | 의존성 버전 고정 (`requirements.txt`) | 3 |
-| **연동 코드·테스트·의존성 합계** | **445** |
-| GitHub Actions 작업, 별도 집계 | 43 |
+| **연동 코드·테스트·계획·의존성 합계** | **547** |
+| GitHub Actions 작업, 별도 집계 | 57 |
 | 원본 테스트 발췌 파일, 별도 집계 | 24 |
 
 빈 줄과 주석을 포함한 실제 줄 수다. 문서·라이선스 본문·생성된 보고서는 집계에서 제외했다.

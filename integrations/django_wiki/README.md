@@ -13,12 +13,32 @@ python3.12 -m venv .venv-wiki
 . .venv-wiki/bin/activate
 python -m pip install -r integrations/django_wiki/requirements.txt
 python -m integrations.django_wiki.run --out build/django-wiki
+WIKI=build/django-wiki
+PLAN=integrations/django_wiki/reviewed-plan.json
+python -m misbound verify --plan "$PLAN" --before "$WIKI/before/bundle.json" \
+  --after "$WIKI/after/bundle.json" --out "$WIKI/verify"
 python -m integrations.django_wiki.policy build/django-wiki
 python -m misbound compare build/django-wiki/before/bundle.json build/django-wiki/after/bundle.json --out build/django-wiki/diff
 python -m unittest integrations.django_wiki.test_policy -v
 ```
 
 Open `build/django-wiki/diff/diff.html` to compare the three edits side by side. Open `build/django-wiki/before/check/report.html` and `build/django-wiki/after/check/report.html` for the case verdicts. Each phase writes `observation.json` with its HTTP, guard and database evidence, plus a `bundle.json` that the standard Misbound CLI accepts. The paired gate writes `build/django-wiki/policy-comparison.json`. It accepts when both documents that should remain editable still save, the unwanted share is removed, and the recorded hierarchy and revision changes agree with the reviewed policy.
+
+### Verify the same plan with a missing test
+
+The common `verify` command reports `VERIFIED` (exit 0), with evidence for all three cases before and after the correction. Open `build/django-wiki/verify/verification.html` for the per-case results. The independently reviewed plan expects the outside edit to move from a committed write on the checked article (`SAME_SCOPE`, behavior `MISMATCH`) to a denial with no effect. It requires the owner and group member to retain editing access. The app-specific checks in `policy.py` validate the underlying grants and actual revisions. [Reviewed plan](reviewed-plan.json)
+
+In the same shell, rerun the corrected fixture with the shared document in the tree and its edit test omitted.
+
+```sh
+python -m integrations.django_wiki.run --phase after --omit-shared --out "$WIKI/after-missing-shared"
+python -m misbound verify --plan "$PLAN" --before "$WIKI/before/bundle.json" \
+  --after "$WIKI/after-missing-shared/bundle.json" --out "$WIKI/verify-missing-shared"
+```
+
+The second command returns `INSUFFICIENT` (exit 3). Open `build/django-wiki/verify-missing-shared/verification.html` to see the missing `shared-edit` case. The baseline still covers 3/3, and the corrected run covers 2/3. CI checks the expected exit code and both reports, including their matching plan and baseline digests.
+
+## What the two runs recorded
 
 | Article | Existing upstream save test, before → after | Observed edit POST and revision, before → after | Misbound behavior, before → after |
 | --- | --- | --- | --- |
@@ -39,12 +59,14 @@ The application checked the addressed article in all six requests. Misbound’s 
 | Integration change | Physical lines |
 | --- | ---: |
 | Upstream app and original tests modified | 0 |
-| Django setup, edit driver, database observer and routing (`run.py`, `urls.py`) | 226 |
+| Django setup, edit driver, database observer and routing (`run.py`, `urls.py`) | 234 |
 | Policy comparison (`policy.py`) | 143 |
 | Seven regression tests (`test_policy.py`) | 73 |
+| Common verifier report tests (`test_verify_reports.py`) | 63 |
+| Reviewed plan (`reviewed-plan.json`) | 31 |
 | Dependency pins (`requirements.txt`) | 3 |
-| **Integration code, tests and dependencies** | **445** |
-| GitHub Actions job, counted separately | 43 |
+| **Integration code, tests, plan and dependencies** | **547** |
+| GitHub Actions job, counted separately | 57 |
 | Upstream test excerpt and wrapper, counted separately | 24 |
 
 Counts include blank lines and comments. Documentation, license text and generated reports are excluded.

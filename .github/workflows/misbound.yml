@@ -58,6 +58,36 @@ jobs:
           path: build/scopelab/
           if-no-files-found: warn
 
+  flaskr:
+    name: Flaskr upstream regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Run Flaskr tests and verify the collected effects
+        env:
+          MISBOUND_FLASKR_OUT: build/flaskr
+        run: |
+          python -m pip install -r integrations/flaskr/requirements.txt
+          python -m pytest -c integrations/flaskr/pytest.ini -q integrations/flaskr
+          python -m misbound check build/flaskr/bundle.json --out build/flaskr/check
+          result=0
+          python -m misbound check build/flaskr/without-observer/bundle.json --out build/flaskr/without-observer/check || result=$?
+          test "$result" = 3
+      - name: Upload Flaskr evidence and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: misbound-flaskr-${{ github.run_attempt }}
+          path: build/flaskr/
+          if-no-files-found: error
+
   collect:
     name: Collect PR evidence at head SHA
     if: ${{ github.event_name == 'pull_request' }}

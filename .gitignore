@@ -2,5 +2,7 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 /.venv/
+/.venv-wagtail/
+/.venv-wiki/
 /build/
 .DS_Store

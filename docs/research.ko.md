@@ -1,6 +1,6 @@
 # 연구 배경
 
-[프로젝트 README](../README.md) · [English](research.md)
+[프로젝트 README](../README.ko.md) · [English](research.md)
 
 Misbound는 Yeonoh Park의 공개 취약점 연구에서 출발했다. 연구에서 제기한 질문은 앱이 실제로 읽거나 변경한 객체에 대해 권한을 확인했는지다. 프로젝트 README의 측정값은 이 저장소에 포함된 테스트에서 얻었다.
 

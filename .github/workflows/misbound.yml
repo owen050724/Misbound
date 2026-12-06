@@ -170,6 +170,21 @@ jobs:
           python -m misbound verify --plan "$plan" --before "$out/before.json" --after "$out/extra.json" --out "$out/verify-extra" || result=$?
           test "$result" -eq 1
           python -m unittest integrations.wagtail_bulk.test_results -v
+      - name: Record checksums for offline replay
+        run: |
+          python - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+
+          out = Path("build/wagtail-bulk")
+          plan = Path("integrations/wagtail_bulk/reviewed-plan.json")
+          entries = [(plan, plan.as_posix())]
+          entries.extend((p, "evidence/wagtail/" + p.relative_to(out).as_posix())
+                         for p in sorted(out.rglob("*")) if p.is_file())
+          (out / "SHA256SUMS").write_text("".join(
+              f"{sha256(path.read_bytes()).hexdigest()}  {name}\n" for path, name in entries
+          ), encoding="utf-8", newline="\n")
+          PY
       - name: Upload Wagtail requests, page snapshots and reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -177,6 +192,34 @@ jobs:
           name: misbound-wagtail-bulk-${{ github.run_attempt }}
           path: build/wagtail-bulk/
           if-no-files-found: error
+
+  windows:
+    name: Windows classroom demo and offline replay
+    needs: wagtail-bulk
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Preserve repository bytes for checksum verification
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: misbound-wagtail-bulk-${{ github.run_attempt }}
+          path: evidence/wagtail
+      - name: Run the demo, CLI regressions and offline replay
+        shell: pwsh
+        run: |
+          python -S -m misbound demo --engine sqlite --out build/demo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -S -m unittest discover -s tests -p test_verify.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -S replay_wagtail.py --out build/wagtail-replay
 
   collect:
     name: Collect PR evidence at head SHA

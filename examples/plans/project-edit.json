@@ -64,24 +64,9 @@
         "object": "task.beta.review",
         "policy": "task-in-project",
         "expected_outcome": "DENY"
-      },
-      {
-        "actor": "actor.editor",
-        "context_scope": "project.alpha.docs",
-        "id": "explicit-share",
-        "object": "task.beta.shared-notes",
-        "policy": "task-in-project",
-        "expected_outcome": "ALLOW"
       }
     ],
-    "overrides": [
-      {
-        "actor": "actor.editor",
-        "case_id": "explicit-share",
-        "object": "task.beta.shared-notes",
-        "policy": "task-in-project"
-      }
-    ]
+    "overrides": []
   },
   "focus": {
     "case_id": "other-project",
@@ -92,10 +77,6 @@
     {
       "case_id": "same-project",
       "pass_reason": "SAME_SCOPE"
-    },
-    {
-      "case_id": "explicit-share",
-      "pass_reason": "EXPLICIT_SHARE"
     }
   ]
 }

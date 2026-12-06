@@ -189,6 +189,12 @@ def _reviewed_report(plan, bundle):
 
 def verify(plan: ReviewedPlan, before: Bundle, after: Bundle) -> dict:
     """Recompute evidence and evaluate a specific repair and its controls."""
+    report, _ = _verify_with_current_cases(plan, before, after)
+    return report
+
+
+def _verify_with_current_cases(plan: ReviewedPlan, before: Bundle, after: Bundle) -> tuple[dict, dict[str, dict]]:
+    """Also return the evaluated after cases for terminal diagnostics."""
     if before.schema_version != 2 or after.schema_version != 2:
         raise ValueError("verify requires version 2 evidence bundles for before and after")
     planned = plan.contract.cases
@@ -240,7 +246,7 @@ def verify(plan: ReviewedPlan, before: Bundle, after: Bundle) -> dict:
     else:
         status, code = "VERIFIED", 0
 
-    return {
+    report = {
         "verification_version": 1,
         "plan_id": plan.id,
         "input_sha256": {"plan": plan.sha256, "before": before.sha256, "after": after.sha256},
@@ -257,3 +263,4 @@ def verify(plan: ReviewedPlan, before: Bundle, after: Bundle) -> dict:
         "current_behavior_counts": behavior_counts,
         "current_blockers": blockers,
     }
+    return report, rows["after"]

@@ -1,4 +1,4 @@
-# Misbound 0.2.2
+# Misbound 0.2.3
 
 [English](README.md) · **한국어**
 
@@ -21,6 +21,46 @@ python3 -m misbound demo --engine sqlite --out build/demo
 위 화면은 데모가 생성한 HTML을 WebKit 브라우저에서 직접 촬영했다. 앱은 두 실행에서 모두 `ALLOW / saved`를 반환한다. 트랜잭션이 끝난 후 다른 DB 연결로 읽은 수정 번호는 커밋에서 **0 → 1**(`MATCH`), 롤백에서 **0 → 0**(`MISMATCH`)이다. 이 관찰을 빼면 두 경우 모두 기능 판정은 `UNKNOWN`이다.
 
 ## 기존 앱 테스트에 연결한 결과
+
+### django-wiki · 두 공간에서 소유자 편집과 그룹 공유 검증
+
+django-wiki 0.13.0은 문서를 URL 트리로 구성하고 문서별로 Django 그룹에 쓰기 권한을 부여할 수 있다. 연동 테스트는 문서 세 개를 만든다. 검토한 정책은 편집자가 `alpha/`의 자기 문서와 `beta/`에서 공유받은 문서를 수정하도록 허용하고, `beta/`의 나머지 문서는 그대로 보존하도록 정한다. 수정 전에는 이 마지막 문서에도 그룹 쓰기가 허용돼 있다. 수정 후에는 해당 문서의 그룹 쓰기만 끈다. 두 실행의 django-wiki 코드와 편집자는 같다. [고정한 django-wiki 소스](https://github.com/django-wiki/django-wiki/tree/ef97d373718a7118ee7bd83b81ad9d2e671caa66) · [원본 편집 회귀 테스트](https://github.com/django-wiki/django-wiki/blob/ef97d373718a7118ee7bd83b81ad9d2e671caa66/tests/core/test_views.py#L620-L639)
+
+원본 `EditViewTestsWebTest.test_edit_save`는 저장 성공 화면의 본문과 메시지를 확인한 뒤, 실제 본문과 리비전 번호 증가를 검사한다. CI에서는 원본 테스트를 원래 조건인 루트 문서에서도 실행한다. 아래 비교에서는 편집 가능한 각 하위 문서에 원본 테스트 본문을 실행했다. 별도의 읽기 전용 데이터베이스 연결로 같은 POST 전후의 리비전을 조회했다. 접근을 거부해야 하는 경우에는 편집 요청을 직접 보내 HTTP 403을 확인했다.
+
+| 편집 대상 | 원본 저장 성공 단언, 수정 전 → 후 | 같은 요청에서 Misbound가 관찰한 결과, 수정 전 → 후 | 검토한 정책과의 일치 여부 |
+| --- | --- | --- | --- |
+| 자기 문서 `alpha/owner/` | 통과 → 통과 | 두 실행 모두 HTTP 302. 요청한 본문이 저장되고 리비전이 1 → 2로 증가했다. | `MATCH → MATCH` · `STABLE_MATCH` |
+| 공유 문서 `beta/shared/` | 통과 → 통과 | 그룹 구성원의 편집이 두 실행 모두 HTTP 302. 본문이 저장되고 리비전이 1 → 2로 증가했다. | `MATCH → MATCH` · `STABLE_MATCH` |
+| 범위 밖 문서 `beta/outside/` | 그룹 쓰기를 허용한 상태에서 통과 → 거부된 요청에는 저장 성공 단언 적용 대상 없음 | 수정 전 HTTP 302, 리비전 1 → 2. 수정 후 HTTP 403, 리비전 1과 본문이 유지됐다. | `MISMATCH → MATCH` · `RECOVERED` |
+
+앱의 `Article.can_write`는 문서 자체의 권한을 확인한다. 그래서 범위 밖 문서가 저장된 경우에도 검사한 문서와 바뀐 문서가 같으면 Misbound의 범위 판정은 `PASS / SAME_SCOPE`가 된다. 이때 그 문서를 보존해야 한다는 검토 정책과의 일치 여부는 `MISMATCH`다. 정책 비교 시에는 문서 URL 상위 경로와 그룹 쓰기 설정도 확인한다. 또한 요청마다 루트·공간 두 곳을 포함한 문서 여섯 개 전체의 현재 리비전 ID와 리비전 개수를 검사한다.
+
+저장소 루트에서 django-wiki용 Python 3.12 가상환경을 별도로 만들어 실행한다.
+
+```sh
+python3.12 -m venv .venv-wiki
+. .venv-wiki/bin/activate
+python -m pip install -r integrations/django_wiki/requirements.txt
+python -m integrations.django_wiki.run --out build/django-wiki
+python -m integrations.django_wiki.policy build/django-wiki
+python -m misbound compare build/django-wiki/before/bundle.json build/django-wiki/after/bundle.json --out build/django-wiki/diff
+```
+
+`build/django-wiki/diff/diff.html`을 열면 문서 세 건의 수정 전후 결과를 비교할 수 있다. `build/django-wiki/` 아래 `policy-comparison.json`에는 최종 판정이 기록된다. `before/`와 `after/`에는 각각 사례별 보고서(`check/report.html`), 앱에서 관찰한 값(`observation.json`), Misbound 입력(`bundle.json`)이 생성된다. CI는 범위 밖 편집이 저장된 수정 전 실행의 종료 코드가 1이고 수정 후에는 0인지 확인한다.
+
+| 연동 작업 | 추가한 실제 줄 수 |
+| --- | ---: |
+| 업스트림 앱 및 기존 테스트 수정 | 0 |
+| Django 앱 설정, 편집 요청, DB 관찰 및 URL 연결 (`run.py`, `urls.py`) | 226 |
+| 수정 전후 정책 검증 (`policy.py`) | 143 |
+| 정책 검증기 테스트 7건 (`test_policy.py`) | 73 |
+| 의존성 버전 고정 (`requirements.txt`) | 3 |
+| **연동 코드·테스트·의존성 합계** | **445** |
+| GitHub Actions 작업, 별도 집계 | 43 |
+| 업스트림 테스트 발췌본 및 호출용 코드, 별도 집계 | 24 |
+
+빈 줄과 주석을 포함해 셌다. 발췌 파일 24줄은 원본 테스트 코드 18줄과 출처 표기·모듈 불러오기·클래스 선언·빈 줄 6줄로 구성된다. 문서, 업스트림 라이선스 674줄, 실행 결과물은 집계에서 제외했다. [연동 소스와 설정 방법](integrations/django_wiki/README.ko.md)
 
 ### Pallets의 Flaskr 블로그
 
@@ -124,6 +164,7 @@ Apache 4건의 공개 기록은 Yeonoh Park을 공동 발견자 중 한 명으�
 | 구분 | 기여와 사용 범위 |
 | --- | --- |
 | Misbound | Yeonoh Park이 연구 문제와 검증 시나리오를 정하고 Codex를 코드·테스트·문서 작성에 활용했다. 객체 계층과 공유 예외 모델, 결정·효과 수집기, 수정 검증, 보고서 및 CI를 이 프로젝트에서 구현했다. |
+| django-wiki | 위키 서비스, 문서·그룹 권한 모델과 편집 회귀 테스트는 업스트림 프로젝트에서 제공한다. 이 프로젝트에서는 테스트용 권한 설정, 독립적인 리비전 관찰, 검토 정책 비교를 추가했다. [원본 프로젝트](https://github.com/django-wiki/django-wiki/tree/ef97d373718a7118ee7bd83b81ad9d2e671caa66) |
 | Pallets Flaskr | Flaskr 서비스와 기존 회귀 테스트의 원저작자는 Pallets 및 기여자다. 이번 작업에서 Misbound 연동과 효과 관찰을 추가했다. [업스트림 출처와 변경 내역](integrations/flaskr/README.ko.md) |
 | ScopeLab | 기존 서비스와 테스트는 같은 작성자의 별도 프로젝트에서 가져왔다. 결정 관찰 지점·독립 DB 조회·증거 검증은 Misbound 연동 때 추가했다. [원본 커밋·패치와 MIT 고지](integrations/scopelab/README.ko.md) |
 
@@ -132,3 +173,5 @@ Apache 4건의 공개 기록은 Yeonoh Park을 공동 발견자 중 한 명으�
 ## 라이선스
 
 Misbound 본체는 Apache-2.0, 포함한 ScopeLab 소스와 테스트는 MIT, Flaskr 코드는 BSD-3-Clause로 배포된다. [Misbound 라이선스](LICENSE) · [ScopeLab 고지](integrations/scopelab/vendor/LICENSE) · [Flaskr BSD-3-Clause 고지](integrations/flaskr/vendor/LICENSE.txt)
+
+연동에 사용하는 django-wiki는 의존성으로 설치하며, 저장소에는 원본 편집 회귀 테스트의 발췌본이 포함돼 있다. 업스트림 소스에는 GPL-3.0-or-later가 명시돼 있다. [포함된 테스트 발췌본](integrations/django_wiki/vendor/save_regression.py) · [포함된 GPL 본문](integrations/django_wiki/vendor/COPYING) · [원본 저작권과 라이선스](https://github.com/django-wiki/django-wiki/blob/ef97d373718a7118ee7bd83b81ad9d2e671caa66/src/wiki/__init__.py)

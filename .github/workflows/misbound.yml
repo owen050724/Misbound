@@ -88,6 +88,49 @@ jobs:
           path: build/flaskr/
           if-no-files-found: error
 
+  django-wiki:
+    name: django-wiki document edits before and after ACL correction
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: django-wiki/django-wiki
+          ref: ef97d373718a7118ee7bd83b81ad9d2e671caa66
+          path: build/upstream-wiki
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install the app and upstream test driver
+        run: python -m pip install -r integrations/django_wiki/requirements.txt django-functest==1.5.5
+      - name: Run the original upstream edit regression
+        working-directory: build/upstream-wiki
+        env:
+          DJANGO_SETTINGS_MODULE: tests.settings
+        run: python -m django test tests.core.test_views.EditViewTestsWebTest.test_edit_save
+      - name: Compare the paired document edits
+        run: |
+          python -m integrations.django_wiki.run --out build/django-wiki
+          rc=0
+          python -m misbound check build/django-wiki/before/bundle.json --out build/django-wiki/before/check || rc=$?
+          test "$rc" = 1
+          python -m misbound check build/django-wiki/after/bundle.json --out build/django-wiki/after/check
+          python -m misbound compare build/django-wiki/before/bundle.json build/django-wiki/after/bundle.json --out build/django-wiki/diff
+          python -m integrations.django_wiki.policy build/django-wiki
+          python -m unittest integrations.django_wiki.test_policy -v
+      - name: Upload paired evidence and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: misbound-django-wiki-${{ github.run_attempt }}
+          path: build/django-wiki/
+          if-no-files-found: error
+
   collect:
     name: Collect PR evidence at head SHA
     if: ${{ github.event_name == 'pull_request' }}

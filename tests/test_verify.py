@@ -4,6 +4,8 @@ import copy
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -149,19 +151,46 @@ class VerifyTests(unittest.TestCase):
         ])
 
     def test_additional_current_violation_is_blocking(self):
-        for collection in ("cases", "decisions", "observations"):
-            key = "id" if collection == "cases" else "case_id"
-            reference = next(row for row in self.before[collection] if row[key] == "other-project")
-            additional = {**reference, key: "unexpected"}
-            if "ref" in additional:
-                additional["ref"] = f"extra.{collection}"
-            self.after[collection].append(additional)
+        for source, original_id, extra_id, expected in (
+            (self.before, "other-project", "unexpected", "DENY"),
+            (self.after, "same-project", "wrong-behavior", "DENY"),
+            (self.after, "same-project", "healthy-extra", "ALLOW"),
+        ):
+            for collection in ("cases", "decisions", "observations"):
+                key = "id" if collection == "cases" else "case_id"
+                reference = next(row for row in source[collection] if row[key] == original_id)
+                additional = {**reference, key: extra_id}
+                if collection == "cases":
+                    additional["expected_outcome"] = expected
+                else:
+                    additional["ref"] = f"extra.{extra_id}.{collection}"
+                self.after[collection].append(additional)
         result = self.evaluate()
         self.assertEqual((result["status"], result["exit_code"]), ("BLOCKED", 1))
-        self.assertEqual(result["extra_case_ids"]["after"], ["unexpected"])
+        self.assertEqual(result["extra_case_ids"]["after"], ["healthy-extra", "unexpected", "wrong-behavior"])
         self.assertTrue(all(row["status"] == "SATISFIED" for row in result["cases"]))
         self.assertIn({"id": "unexpected", "code": "SECURITY_VIOLATION", "field": "verdict"},
                       result["current_blockers"])
+
+        command = subprocess.run(
+            [sys.executable, "-B", "-m", "misbound", "verify", "--plan", str(PLAN_PATH),
+             "--before", str(self.root / "before.json"), "--after", str(self.root / "after.json"),
+             "--out", str(self.root / "verify")],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(command.returncode, 1, command.stdout + command.stderr)
+        self.assertIn(
+            "unexpected: BLOCKED (outside reviewed plan: SECURITY_VIOLATION, BEHAVIOR_MISMATCH)\n"
+            "  Reasons: SCOPE_MISMATCH, DECISION_CONTRADICTS_EXPECTATION",
+            command.stdout,
+        )
+        self.assertIn(
+            "wrong-behavior: BLOCKED (outside reviewed plan: BEHAVIOR_MISMATCH)\n"
+            "  Reasons: DECISION_CONTRADICTS_EXPECTATION",
+            command.stdout,
+        )
+        self.assertEqual(command.stdout.count("outside reviewed plan:"), 2)
+        self.assertNotIn("healthy-extra", command.stdout)
 
     def test_duplicate_keys_and_plan_roles_are_rejected(self):
         path = self.root / "duplicate.json"

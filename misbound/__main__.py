@@ -3,7 +3,7 @@
 import argparse
 import sqlite3
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from .bundle import load_bundle
@@ -95,11 +95,13 @@ def _demo(args):
 
 
 def _verify(args):
-    from .verify import load_plan, verify
+    from .verify import _verify_with_current_cases, load_plan
 
     _protect_inputs([args.plan, args.before, args.after],
                     [args.out / "verification.json", args.out / "verification.html"])
-    report = verify(load_plan(args.plan), load_bundle(args.before), load_bundle(args.after))
+    report, current_cases = _verify_with_current_cases(
+        load_plan(args.plan), load_bundle(args.before), load_bundle(args.after)
+    )
     write_verification(args.out, report)
     print(f"{report['plan_id']}: {report['status']}")
     for phase, coverage in report["coverage"].items():
@@ -124,6 +126,20 @@ def _verify(args):
         if case["status"] == "INSUFFICIENT":
             for item in case["reasons"]:
                 print(f"  Evidence: {item['phase']} {item['code']} ({item['field']})")
+    extra_cases = set(report["extra_case_ids"]["after"])
+    extra_blockers = defaultdict(list)
+    for blocker in report["current_blockers"]:
+        if blocker["id"] in extra_cases:
+            extra_blockers[blocker["id"]].append(blocker["code"])
+    for case_id, codes in extra_blockers.items():
+        current = current_cases[case_id]
+        reasons = []
+        if "SECURITY_VIOLATION" in codes:
+            reasons.append(current["reason"])
+        if "BEHAVIOR_MISMATCH" in codes:
+            reasons.append(current["behavior_reason"])
+        print(f"{case_id}: BLOCKED (outside reviewed plan: {', '.join(codes)})")
+        print(f"  Reasons: {', '.join(reasons)}")
     print(args.out / "verification.html")
     return report["exit_code"]
 

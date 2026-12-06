@@ -1,6 +1,6 @@
 # Research background
 
-[Project README](../README.md) · [한국어](research.ko.md)
+[Project README](../README.en.md) · [한국어](research.ko.md)
 
 Yeonoh Park’s public vulnerability research prompted Misbound to examine whether an application checks permission for the object it actually reads or changes. The measurements in the project README come from the repository’s own tests.
 

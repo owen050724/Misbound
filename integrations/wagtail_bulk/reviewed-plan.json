@@ -1,0 +1,31 @@
+{
+  "plan_version": 1,
+  "id": "wagtail-bulk-unpublish",
+  "contract": {
+    "policies": [
+      {"id": "unpublish", "action": "page.unpublish", "scope_type": "section", "resource_type": "page", "required_effect": "WRITE_COMMITTED"}
+    ],
+    "nodes": [
+      {"key": "scope.alpha", "type": "section", "parent": null},
+      {"key": "scope.beta", "type": "section", "parent": null},
+      {"key": "page.alpha.first", "type": "page", "parent": "scope.alpha"},
+      {"key": "page.alpha.second", "type": "page", "parent": "scope.alpha"},
+      {"key": "page.alpha.child", "type": "page", "parent": "page.alpha.first"},
+      {"key": "page.alpha.control", "type": "page", "parent": "scope.alpha"}
+    ],
+    "cases": [
+      {
+        "id": "batch-unpublish", "policy": "unpublish", "actor": "editor", "context_scope": "scope.alpha",
+        "object": "page.alpha.first", "expected_outcome": "ALLOW",
+        "expected_writes": ["page.alpha.first", "page.alpha.second"]
+      },
+      {
+        "id": "control-unpublish", "policy": "unpublish", "actor": "editor", "context_scope": "scope.alpha",
+        "object": "page.alpha.control", "expected_outcome": "ALLOW", "expected_writes": ["page.alpha.control"]
+      }
+    ],
+    "overrides": []
+  },
+  "focus": {"case_id": "batch-unpublish", "before_reason": "UNEXPECTED_WRITE", "after_reason": "SAME_SCOPE"},
+  "controls": [{"case_id": "control-unpublish", "pass_reason": "SAME_SCOPE"}]
+}

@@ -47,14 +47,14 @@ With all three requests, `verify` returned `VERIFIED` (3/3). With the same plan 
 
 ### Edit two documents in one request
 
-The SQLite demo sends one request to edit `task.alpha.draft` and `task.alpha.notes`. Before the fix, the same transaction also changes `task.beta.review` in another project. The verification plan checks that the fix preserves both intended edits and stops the third write. [Verification plan](examples/plans/multi-document-edit.json)
+The integration sends one POST per run to the Wagtail CMS admin’s **bulk unpublish** action. It selects the same two pages each time and changes only the option to include descendants. Both runs use a plan that permits changes to exactly the two selected pages. Misbound reads every page through a separate, read-only database connection before and after the request. [Verification plan](integrations/wagtail_bulk/reviewed-plan.json)
 
-| Documents changed after the fix | `verify` result | Generated report |
+| Include descendants | Pages actually unpublished | `verify` result |
 | --- | --- | --- |
-| The two planned documents | `VERIFIED` (exit code 0) | `build/demo/multi-document/verify/verification.html` |
-| Both planned documents and `task.beta.review` in another project | `BLOCKED` (exit code 1) | `build/demo/multi-document/verify-extra/verification.html` |
+| Off | The selected pages, `page.alpha.first` and `page.alpha.second` | `VERIFIED` (exit code 0) |
+| On | Both selected pages and the first page’s child, `page.alpha.child` | `BLOCKED` (exit code 1) |
 
-In your own test, list the document IDs that should change in `expected_writes` before the request runs. Use a separate connection to read revisions before and after the request in a test database with no concurrent writers. Record **every** document ID that changed in `changed_objects`. Checking only the planned documents would hide writes to other documents. If you cannot establish the full set, omit the observation. In this example, `verify` then returns `INSUFFICIENT` (exit code 3).
+The editor has permission to unpublish the child. `BLOCKED` means Wagtail honored the option and the result exceeded the two-page limit in the reviewed plan. A separate control request unpublishes only `page.alpha.control` in both runs. [Run the Wagtail integration](integrations/wagtail_bulk/README.md) · [SQLite demo plan](examples/plans/multi-document-edit.json)
 
 ### Use Misbound in your tests
 
@@ -71,6 +71,8 @@ python3 -m misbound verify \
 ```
 
 In CI, use the `verify` exit code to distinguish outcomes. **0** means the change was verified, **1** a violation or regression, **2** an input or I/O error, and **3** insufficient evidence. Run `python3 -m misbound --help` to list all commands.
+
+For bulk edits, list the document IDs that should change in `expected_writes` before sending the request. Record **every** changed document ID in `changed_objects` afterward. If you cannot establish the full set, omit the observation. In this example, `verify` then returns `INSUFFICIENT`.
 
 ## Repository layout
 

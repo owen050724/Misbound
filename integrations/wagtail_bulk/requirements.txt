@@ -1,0 +1,2 @@
+wagtail==7.2.1
+Django==5.2.12

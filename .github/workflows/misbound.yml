@@ -145,6 +145,39 @@ jobs:
           path: build/django-wiki/
           if-no-files-found: error
 
+  wagtail-bulk:
+    name: Wagtail bulk page edits
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install Wagtail and collect all page changes for each request
+        run: |
+          python -m pip install -r integrations/wagtail_bulk/requirements.txt
+          python -m integrations.wagtail_bulk.run --out build/wagtail-bulk
+      - name: Verify selected pages and detect the extra descendant update
+        run: |
+          plan=integrations/wagtail_bulk/reviewed-plan.json
+          out=build/wagtail-bulk
+          python -m misbound verify --plan "$plan" --before "$out/before.json" --after "$out/after.json" --out "$out/verify"
+          result=0
+          python -m misbound verify --plan "$plan" --before "$out/before.json" --after "$out/extra.json" --out "$out/verify-extra" || result=$?
+          test "$result" -eq 1
+          python -m unittest integrations.wagtail_bulk.test_results -v
+      - name: Upload Wagtail requests, page snapshots and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: misbound-wagtail-bulk-${{ github.run_attempt }}
+          path: build/wagtail-bulk/
+          if-no-files-found: error
+
   collect:
     name: Collect PR evidence at head SHA
     if: ${{ github.event_name == 'pull_request' }}

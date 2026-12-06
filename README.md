@@ -47,14 +47,14 @@ django-wiki 0.13.0에서 한 사용자가 문서 세 개를 편집하는 상황�
 
 ### 한 요청에서 문서 두 개를 함께 편집하기
 
-위 SQLite 데모는 한 요청으로 `task.alpha.draft`와 `task.alpha.notes`를 편집합니다. 수정 전에는 같은 트랜잭션에서 다른 프로젝트의 `task.beta.review`까지 바뀝니다. 같은 계획으로 수정 후 결과를 비교해 두 문서의 편집은 유지되고 세 번째 문서의 변경만 사라졌는지 확인합니다. [검증 계획](examples/plans/multi-document-edit.json)
+Wagtail CMS의 **일괄 게시 취소** 기능에서 같은 두 페이지를 선택하고, 하위 페이지 포함 옵션만 바꿔 POST 요청을 한 번씩 보냈습니다. 검증 계획은 두 실행 모두 ‘선택한 두 페이지만 바뀐다’입니다. Misbound는 요청 전후에 별도의 읽기 전용 DB 연결로 전체 페이지를 읽어 실제 변경과 계획을 대조합니다. [검증 계획](integrations/wagtail_bulk/reviewed-plan.json)
 
-| 수정 후 실제로 바뀐 문서 | `verify` 결과 | 데모가 생성한 보고서 |
+| 하위 페이지 포함 | 실제로 게시 취소된 페이지 | `verify` 결과 |
 | --- | --- | --- |
-| 계획에 있는 두 문서 | `VERIFIED` (종료 코드 0) | `build/demo/multi-document/verify/verification.html` |
-| 두 문서와 다른 프로젝트의 `task.beta.review` | `BLOCKED` (종료 코드 1) | `build/demo/multi-document/verify-extra/verification.html` |
+| 끔 | 선택한 `page.alpha.first`, `page.alpha.second` | `VERIFIED` (종료 코드 0) |
+| 켬 | 선택한 두 페이지와 첫 페이지의 하위 페이지 `page.alpha.child` | `BLOCKED` (종료 코드 1) |
 
-내 테스트에서는 `expected_writes`에 바뀌어야 할 문서 ID를 미리 적으세요. 다른 쓰기 작업이 없는 테스트 DB에서 별도 연결로 요청 전후의 리비전을 읽고, 실제로 바뀐 문서 ID **전체**를 `changed_objects`에 기록하세요. 계획에 있는 문서만 조회하면 다른 문서에 저장된 변경을 놓칩니다. 전체 변경 목록을 확인할 수 없으면 관찰을 생략하세요. 이 경우 `verify`는 `INSUFFICIENT`(종료 코드 3)를 반환합니다.
+편집자는 하위 페이지의 게시도 취소할 권한이 있습니다. `BLOCKED`는 Wagtail이 옵션대로 처리한 결과가 이번 작업에서 정한 두 페이지의 범위를 넘었다는 뜻입니다. 별도 대조 요청에서는 두 실행 모두 `page.alpha.control`만 게시 취소됐습니다. [Wagtail 실행 방법과 관찰 범위](integrations/wagtail_bulk/README.md) · [기본 SQLite 데모 계획](examples/plans/multi-document-edit.json)
 
 ### 내 테스트에 연결하기
 
@@ -71,6 +71,8 @@ python3 -m misbound verify \
 ```
 
 CI에서는 `verify`의 종료 코드로 결과를 구분할 수 있습니다. **0**은 검증 통과, **1**은 위반 또는 기능 회귀, **2**는 입력 또는 입출력 오류, **3**은 증거 부족입니다. 전체 명령 목록은 `python3 -m misbound --help`로 확인하세요.
+
+일괄 편집을 검증할 때는 `expected_writes`에 바뀌어야 할 문서 ID를 미리 적으세요. 요청 뒤에는 실제로 바뀐 문서 ID **전체**를 `changed_objects`에 기록하세요. 변경 목록 전체를 확인할 수 없으면 관찰을 생략하세요. 이 경우 결과는 `INSUFFICIENT`입니다.
 
 ## 폴더 구조
 

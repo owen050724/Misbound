@@ -229,11 +229,16 @@ def _run_scenario(
         return json.loads(recorder.export(folder / "evidence.json").read_bytes())
 
 
+def build_current_run() -> dict:
+    """Collect the normal current run without loading a review plan."""
+    return _run_scenario("after")
+
+
 def build_sqlite_runs() -> dict[str, dict]:
     """Build fresh evidence for each fixed, local integration scenario."""
     return {
         "before": _run_scenario("before", fault=True),
-        "after": _run_scenario("after"),
+        "after": build_current_run(),
         "deny-all": _run_scenario("deny-all", deny_all=True),
         "observer-missing": _run_scenario("observer-missing", observation_missing=True),
         "case-missing-before": _run_scenario("case-missing-before", case_missing=True, fault=True),

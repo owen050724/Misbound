@@ -1,0 +1,29 @@
+--- a/src/scopelab/service.py
++++ b/src/scopelab/service.py
+@@ -17,3 +17,3 @@
+ from pathlib import Path
+-from typing import Any
++from typing import Any, Literal
+ from uuid import uuid4
+@@ -448,3 +448,10 @@
+     def publish(
+-        self, actor_id: str, task_id: str, draft_id: str, draft_version: int, request_id: str
++        self,
++        actor_id: str,
++        task_id: str,
++        draft_id: str,
++        draft_version: int,
++        request_id: str,
++        *,
++        decision_observer: Callable[[Literal["ALLOW", "DENY"], str | None], None] | None = None,
+     ) -> dict[str, Any]:
+@@ -482,2 +489,4 @@
+             if approval_status != "active":
++                if decision_observer is not None:
++                    decision_observer("DENY", None)
+                 raise LabError(
+@@ -497,2 +506,4 @@
+                 )
++            if decision_observer is not None:
++                decision_observer("ALLOW", approval["task_id"])
+             comment_id = str(uuid4())

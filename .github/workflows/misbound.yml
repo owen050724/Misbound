@@ -1,57 +1,202 @@
 name: Misbound checks
-on: [push, pull_request]
+"on": [push, pull_request]
 permissions:
   contents: read
+
 jobs:
-  verify:
+  smoke:
+    name: Published commit smoke test
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
-    env:
-      MISBOUND_OUTPUT: build/ci-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
       - name: Run the test suite
         run: python -m unittest discover -s tests -v
-      - name: Collect current SQLite example evidence
-        id: collect
-        run: python -m misbound demo --engine sqlite --out "$MISBOUND_OUTPUT/demo"
-      - name: Score the labelled evaluation cases
-        run: python -m misbound benchmark --out "$MISBOUND_OUTPUT/eval"
-      - name: Check and compare current evidence
+      - name: Run the SQLite demo
+        run: python -m misbound demo --engine sqlite --out build/demo
+      - name: Score labelled cases
+        run: python -m misbound benchmark --out build/eval
+      - name: Upload reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: misbound-smoke-${{ github.run_attempt }}
+          path: build/
+          if-no-files-found: warn
+
+  scopelab:
+    name: ScopeLab integration
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Run the existing app tests with evidence collection
+        env:
+          MISBOUND_SCOPELAB_OUT: build/scopelab
         run: |
-          python - <<'PY'
-          import subprocess
-          import sys
+          python -m pip install 'pytest>=8,<10'
+          python -m pytest -c integrations/scopelab/pytest.ini -q integrations/scopelab
+      - name: Upload reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: misbound-scopelab-${{ github.run_attempt }}
+          path: build/scopelab/
+          if-no-files-found: warn
+
+  collect:
+    name: Collect PR evidence at head SHA
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      evidence_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Collect the current run
+        env:
+          TESTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+          python -m ci.collect_evidence --out "$RUNNER_TEMP/misbound-candidate/after.json"
+      - name: Upload candidate JSON
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: misbound-candidate-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/misbound-candidate/after.json
+          if-no-files-found: error
+      - name: Run the candidate test suite
+        run: python -m unittest discover -s tests -v
+
+  verify:
+    name: Verify PR evidence at base SHA
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    needs: collect
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.base.repo.full_name }}
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+      - name: Download candidate JSON from this workflow run
+        id: download
+        if: ${{ needs.collect.outputs.evidence_id != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.collect.outputs.evidence_id }}
+          path: ${{ runner.temp }}/misbound-candidate
+          merge-multiple: true
+      - name: Check, compare and verify with the base commit
+        id: evaluate
+        if: ${{ !cancelled() }}
+        shell: bash
+        working-directory: base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TESTED_SHA: ${{ github.event.pull_request.head.sha }}
+          MISBOUND_AFTER: ${{ runner.temp }}/misbound-candidate/after.json
+          MISBOUND_REPORT: ${{ runner.temp }}/misbound-report
+          MISBOUND_DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
           import os
           from pathlib import Path
+          import subprocess
+          import sys
 
-          output = Path(os.environ["MISBOUND_OUTPUT"])
-          current = output / "demo" / "after.json"
-          baseline = "examples/baselines/sqlite-before.v2.json"
-          check = subprocess.run([sys.executable, "-m", "misbound", "check", current,
-                                  "--out", output / "check"]).returncode
-          if Path(baseline).is_file():
-              diff = subprocess.run([sys.executable, "-m", "misbound", "compare",
-                                     baseline, current, "--out", output / "compare"]).returncode
+          output = Path(os.environ["MISBOUND_REPORT"])
+          output.mkdir(parents=True, exist_ok=True)
+          inputs = {
+              "plan": Path("examples/plans/project-edit.json"),
+              "before": Path("examples/baselines/sqlite-before.v2.json"),
+              "after": Path(os.environ["MISBOUND_AFTER"]),
+          }
+          commands = {
+              "check": [inputs["after"]],
+              "compare": [inputs["before"], inputs["after"]],
+              "verify": [
+                  "--plan", inputs["plan"], "--before", inputs["before"], "--after", inputs["after"],
+              ],
+          }
+          raw_codes = dict.fromkeys(commands)
+          hashes = dict.fromkeys(inputs)
+          errors = []
+          try:
+              actual_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+              if actual_sha != os.environ["BASE_SHA"]:
+                  errors.append(f"Base checkout mismatch: {actual_sha}")
+          except (OSError, subprocess.CalledProcessError) as error:
+              errors.append(f"Could not read base checkout: {error}")
+          if os.environ.get("MISBOUND_DOWNLOAD_OUTCOME", "success") != "success":
+              errors.append("Candidate evidence could not be downloaded from this workflow run")
+
+          for name, path in inputs.items():
+              try:
+                  if path.is_symlink() or not path.is_file():
+                      raise ValueError("expected a regular file")
+                  with path.open("rb") as stream:
+                      hashes[name] = hashlib.file_digest(stream, "sha256").hexdigest()
+              except (OSError, ValueError) as error:
+                  errors.append(f"{name} input {path}: {error}")
+
+          if errors:
+              print("\n".join(errors), file=sys.stderr)
+              exit_code = 2
           else:
-              diff = 2
-              print("Expected baseline file is missing:", baseline)
-          print(f"check={check}, compare={diff}", flush=True)
-          normalized = {code if code in (0, 1, 2, 3) else 2 for code in (check, diff)}
-          sys.exit(next((code for code in (2, 1, 3) if code in normalized), 0))
+              for name, arguments in commands.items():
+                  command = [sys.executable, "-m", "misbound", name, *arguments, "--out", output / name]
+                  raw_codes[name] = subprocess.run(command, check=False).returncode
+              normalized = {code if code in (0, 1, 2, 3) else 2 for code in raw_codes.values()}
+              exit_code = next((code for code in (2, 1, 3) if code in normalized), 0)
+
+          metadata = {
+              "base_sha": os.environ["BASE_SHA"],
+              "tested_sha": os.environ["TESTED_SHA"],
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "input_sha256": hashes,
+              "exit_codes": raw_codes,
+              "exit_code": exit_code,
+              "errors": errors,
+          }
+          (output / "run-metadata.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+          print(f"check={raw_codes['check']}, compare={raw_codes['compare']}, verify={raw_codes['verify']}")
+          sys.exit(exit_code)
           PY
-      - name: Verify the example repair against its reviewed plan
-        if: ${{ !cancelled() && steps.collect.outcome == 'success' }}
-        run: >
-          python -m misbound verify --plan examples/plans/project-edit.json
-          --before examples/baselines/sqlite-before.v2.json
-          --after "$MISBOUND_OUTPUT/demo/after.json" --out "$MISBOUND_OUTPUT/verify"
-      - name: Upload run evidence and reports
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Upload baseline verification reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: misbound-evidence
-          path: ${{ env.MISBOUND_OUTPUT }}
+          name: misbound-pr-report-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/misbound-report/
           if-no-files-found: warn

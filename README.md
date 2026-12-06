@@ -1,8 +1,8 @@
-# Misbound 0.2
+# Misbound 0.2.1
 
 **Misbound helps developers of multi-tenant apps verify that a permission check matches the object their integration test actually read or changed.**
 
-A reviewed plan identifies the cases that must run. Misbound joins each final authorization decision with an independent observation of the application's effect. It can confirm that a repair blocks an out-of-scope edit, preserves legitimate editing and sharing, and has evidence for all planned cases.
+Misbound compares the scope checked by the application with the scope that contains the affected object. A reviewed plan identifies the cases that must run, so reviewers can see whether a repair blocks an out-of-scope edit, preserves legitimate editing and sharing, and supplies evidence for each required test.
 
 ## Run the SQLite demo
 
@@ -12,14 +12,19 @@ Run from the repository root with Python 3.11 or later. The demo uses a temporar
 python3 -m misbound demo --engine sqlite --out build/demo
 ```
 
+| Application decision and response | Revision from a separate SQLite connection | Functional result |
+| --- | --- | --- |
+| `ALLOW / saved` | Commit, **0 → 1** | `MATCH` |
+| `ALLOW / saved` | Rollback, **0 → 0** | `MISMATCH` |
+
+Removing the DB observation makes the functional result `UNKNOWN` in both runs. Open `build/demo/commit-rollback/experiment.html` to see the recorded decision and effect side by side.
+
 | Scenario | What the demo confirms | Verification |
 | --- | --- | --- |
 | Corrected behavior | One scope violation resolves. Normal editing and approved sharing still succeed. | `VERIFIED` · 3/3 evidenced |
 | All edits denied | The out-of-scope edit stops. Normal editing and approved sharing both regress. | `BLOCKED` · 2 functional regressions |
 | Observer unavailable | The planned case ran and its decision was recorded. Its effect could not be confirmed. | `INSUFFICIENT` · 3/3 declared, 2/3 evidenced |
 | Same test missing from both runs | The reviewed plan still lists the approved-share case. | `INSUFFICIENT` · 2/3 declared and evidenced |
-
-The transaction experiment reports `ALLOW / saved` for both runs. The independent reader finds revision **0 → 1** after commit and **0 → 0** after rollback. The planned edit matches its expected outcome only in the first run. With the observer removed, the functional result is unknown in both.
 
 ![Actual CLI output showing two missing-evidence scenarios and the commit and rollback experiment](docs/misbound-0.2-demo.png)
 
@@ -28,7 +33,27 @@ Open these files after the demo.
 - `build/demo/verify/verification.html` shows the reviewed repair and all three cases.
 - `build/demo/diff-deny-all/diff.html` shows the two functional regressions beside the resolved scope violation.
 - `build/demo/verify-case-missing/verification.html` shows the missing shared-edit test by ID.
-- `build/demo/commit-rollback/experiment.html` shows the independent state observations and the results with those observations removed.
+
+## Run the ScopeLab integration
+
+ScopeLab is a separate application by the same author. Its existing tests exercise approved comment publication and denial after approval revocation. The adapter records the application's decision and opens a separate SQLite connection after the request to inspect the approval and comment rows.
+
+From the repository root, use Python 3.12 and pytest 8 or 9. The bundle and with/without-observer reports are written to `build/scopelab`.
+
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install 'pytest>=8,<10'
+MISBOUND_SCOPELAB_OUT=build/scopelab python -m pytest -c integrations/scopelab/pytest.ini -q integrations/scopelab
+```
+
+| Existing behavior | Independent observations | Misbound result |
+| --- | --- | --- |
+| Approved publication | Approval `active → consumed` and comments `0 → 1` | `PASS / SAME_SCOPE`, `MATCH` |
+| Publication rejected after revocation | Approval stays `revoked` and comments stay at zero | `PASS / DENIED_NO_EFFECT`, `MATCH` |
+| Approved publication with observation omitted | The application's decision is recorded | `INCONCLUSIVE / EFFECT_MISSING`, `UNKNOWN` |
+
+Open `build/scopelab/check/report.html` or read `build/scopelab/observation.json` for the rows behind the report. The run without the publication observer is under `build/scopelab/without-observer/`. [ScopeLab integration and provenance](integrations/scopelab/README.md)
 
 ## Use it in an existing integration test
 
@@ -83,13 +108,25 @@ python3 -m unittest discover -s tests -v
 python3 -m misbound benchmark --out build/eval
 ```
 
-Misbound matched the predeclared labels on all 10 [synthetic cases](evaluation/labels.csv). Its security results were 5 passes, 2 violations and 3 inconclusive. A minimal baseline that merely checks for the presence of a final decision missed the two labelled violations. This experiment measures the supplied evidence cases. The research disclosures below provide background.
+Misbound matched the expected labels on all 10 synthetic cases, including three cases where it withheld a verdict. The security outcomes were five passes, two violations and three inconclusive. A decision-presence baseline missed the two labelled violations. The measurements describe this labelled suite. [Evaluation labels](evaluation/labels.csv)
 
-The [CI workflow](.github/workflows/misbound.yml) runs the SQLite demo, benchmark, current evidence check, baseline comparison and reviewed-plan verification. It uploads reports for diagnosis even when a gate fails.
+The full local suite includes 45 core and PR verification tests. The ScopeLab suite adds two runs of its existing publication and revocation assertions, with and without the publication observer.
+
+### Reviewed inputs in pull requests
+
+The pull request workflow collects the evidence bundle from the pull request head. A fresh runner checks out the pull request base SHA and uses its Misbound code, reviewed plan and baseline to evaluate the bundle. The report identifies those two commits and hashes the exact input files. Push runs exercise the submitted version's own tests, demo and benchmark. [GitHub Actions workflow](.github/workflows/misbound.yml)
+
+The local missing-test regression stages the base with three required cases and a candidate with two. Even when the candidate's own plan drops the shared-edit case, the verifier counts `explicit-share` from the base plan and reports 3/3 evidenced before, 2/3 after, `INSUFFICIENT` and exit 3.
+
+```sh
+python3 -m unittest discover -s tests -p test_pr_gate.py -v
+```
+
+The recorded hashes identify which files the verifier read. The workflow still relies on the candidate to produce accurate evidence. Review changes to the workflow and evidence-producing tests alongside application changes.
 
 ## Research background
 
-The following coordinated disclosures informed the project. The demo validates the implementation with synthetic applications and evidence.
+The following coordinated disclosures informed the project. The reported measurements come from the included test fixtures and local applications.
 
 | Target | CVE | Vulnerable | Fixed |
 | --- | --- | --- | --- |
@@ -111,13 +148,16 @@ All three ToolJet CVE records below credit `owen050724` as reporter and list `3.
 | [CVE-2026-137534](https://www.cve.org/CVERecord?id=CVE-2026-137534) | [GHSA-fh59-qrp9-3r65](https://github.com/ToolJet/ToolJet/security/advisories/GHSA-fh59-qrp9-3r65) | Related research on disclosure of secret values in query metadata. Outside the scope-binding benchmark. |
 | [CVE-2026-137535](https://www.cve.org/CVERecord?id=CVE-2026-137535) | [GHSA-6c72-fxvv-xp9f](https://github.com/ToolJet/ToolJet/security/advisories/GHSA-6c72-fxvv-xp9f) | Extension candidate for organization/environment binding. Only the cross-workspace aspect is relevant to scope validation. |
 
-## References
+## Contributions and references
 
-- [AuthZest](https://github.com/casing1/authzest) informed the use of reviewed expectations and evidence-backed result summaries. Misbound uses its own object model, SQLite observer and repair verification.
+Misbound implements the evidence recorder, object hierarchy and effect checks, repair verification, reports, and CI pipeline in this repository. The author directed the implementation and used Codex assistance for code, tests, and documentation.
+
+- AuthZest informed the use of reviewed expectations and evidence-backed summaries. Its repository HTTP view checks planned cases and the preservation of legitimate access. Misbound links the checked scope to the committed object through a separate database observation. [AuthZest v0.1.1](https://github.com/casing1/authzest/blob/v0.1.1/README.md)
 - ResolverScope informed the use of synthetic fixtures and evidence-aware comparison. Misbound's evidence format, analyzer, reports, and demo were implemented for this project.
+- ScopeLab contributes the existing publication service and test cases from commit `33f39edde347d89e926df74c00f1ffecea2dd22d`. The decision hook, independent state reader and evidence assertions were added for this integration. [ScopeLab provenance and source](integrations/scopelab/README.md)
 - [RESTler resource hierarchy checker](https://github.com/microsoft/restler-fuzzer/blob/main/docs/user-guide/Checkers.md#resourcehierarchychecker) and [AuthzTrace](https://pypi.org/project/authztrace/#the-contract) are related approaches to testing resource hierarchies. Misbound consumes the final decision and independent effect already emitted by an integration test.
 - [OWASP API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) describes the wider class of object authorization failures.
 
 ## License
 
-[Apache License 2.0](LICENSE).
+Misbound uses Apache-2.0. The included ScopeLab source and tests retain their upstream MIT license. [Misbound license](LICENSE) · [ScopeLab license](integrations/scopelab/vendor/LICENSE)

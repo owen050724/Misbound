@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "run_id": "sample-run",
+  "policies": [
+    {
+      "id": "task-in-project",
+      "action": "task.update",
+      "scope_type": "project",
+      "resource_type": "task"
+    }
+  ],
+  "nodes": [
+    {"key": "tenant.alpha", "type": "tenant", "parent": null},
+    {"key": "tenant.beta", "type": "tenant", "parent": null},
+    {"key": "project.alpha.docs", "type": "project", "parent": "tenant.alpha"},
+    {"key": "project.beta.docs", "type": "project", "parent": "tenant.beta"},
+    {"key": "task.alpha.draft", "type": "task", "parent": "project.alpha.docs"},
+    {"key": "task.beta.review", "type": "task", "parent": "project.beta.docs"},
+    {"key": "task.alpha.notes", "type": "task", "parent": "project.alpha.docs"}
+  ],
+  "cases": [
+    {"id": "same-project", "policy": "task-in-project", "actor": "actor.editor", "context_scope": "project.alpha.docs", "object": "task.alpha.draft"},
+    {"id": "other-project", "policy": "task-in-project", "actor": "actor.editor", "context_scope": "project.alpha.docs", "object": "task.beta.review"},
+    {"id": "missing-evidence", "policy": "task-in-project", "actor": "actor.editor", "context_scope": "project.alpha.docs", "object": "task.alpha.notes"}
+  ],
+  "decisions": [
+    {"case_id": "same-project", "ref": "decision.draft", "outcome": "ALLOW", "checked_scope": "project.alpha.docs"},
+    {"case_id": "other-project", "ref": "decision.review", "outcome": "ALLOW", "checked_scope": "project.alpha.docs"},
+    {"case_id": "missing-evidence", "ref": "decision.notes", "outcome": "ALLOW", "checked_scope": "project.alpha.docs"}
+  ],
+  "observations": [
+    {"case_id": "same-project", "ref": "audit.draft", "object": "task.alpha.draft", "effect": "WRITE_COMMITTED", "source": "DOMAIN_AUDIT"},
+    {"case_id": "other-project", "ref": "audit.review", "object": "task.beta.review", "effect": "WRITE_COMMITTED", "source": "DOMAIN_AUDIT"}
+  ],
+  "overrides": []
+}

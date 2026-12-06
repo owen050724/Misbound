@@ -1,83 +1,71 @@
 # Misbound
 
-![status](https://img.shields.io/badge/status-early%20development-orange)
-![license](https://img.shields.io/badge/license-Apache--2.0-blue)
+**Misbound checks whether the scope authorized by a multi-tenant application matches the ownership of the object it actually read or changed.**
 
-**Hierarchy-aware authorization testing for multi-tenant platforms.**
+Misbound reads evidence from integration tests in CI. It joins the application's final authorization decision with an independent observation of the resulting read or write, then checks the object's ownership against a snapshot. Each verdict points to the decision and observation that support it.
 
-Misbound finds *resource–scope binding failures*: the permission check passes, but the object being operated on belongs to a different scope.
+## Quick start
 
-> **Status: early development.** The design below is the target. Nothing is functional yet.
+Run from the repository root with Python 3.11 or later. The CLI uses the Python standard library.
 
----
-
-## The problem
-
-Most multi-tenant authorization bugs are not missing checks. They are checks applied to the wrong operand.
-
-```java
-// The permission check passes — the caller really does have write access to `projectCode`.
-projectService.checkProjectAndAuth(loginUser, projectCode, WRITE);
-
-// But the target is loaded by its own id. Nothing verifies that it
-// actually belongs to `projectCode`.
-TaskGroup taskGroup = taskGroupMapper.selectById(taskGroupId);
-taskGroup.setStatus(newStatus);
-taskGroupMapper.updateById(taskGroup);
+```sh
+python3 -m misbound demo --out build/demo
 ```
 
-The caller supplies a scope they legitimately control and an object id they do not. Authorization succeeds. The write lands in someone else's project.
+The demo runs the same three integration cases against two in-memory versions of a sample project/task application. The test observer reads task revisions before and after each edit. Both versions exercise a normal edit and an explicit share. In the third case, the first version permits a write to a task owned by another project. The corrected version denies the edit, and the observer confirms that the task revision holds steady.
 
-The fix is the binding that was never there:
+| Case | Before | After | Comparison |
+| --- | --- | --- | --- |
+| Same project | PASS | PASS | STABLE_PASS |
+| Other project | VIOLATION | PASS | RESOLVED |
+| Explicit share | PASS | PASS | STABLE_PASS |
 
-```java
-if (taskGroup.getProjectCode() != projectCode) {
-    throw new ServiceException(PROJECT_MISMATCH);
-}
+Open `build/demo/before/report.html` and `build/demo/after/report.html` to inspect the two runs. The demo also writes `build/demo/diff/diff.json` and the input bundles for both runs.
+
+```sh
+python3 -m misbound compare build/demo/before.json build/demo/after.json --out build/diff
+python3 -m misbound check examples/misbound-example.json --out build/sample
 ```
 
-This is CWE-863 (Incorrect Authorization), not CWE-862 (Missing Authorization) — and the distinction is why the bug class survives both of the usual defenses.
+The sample `check` exits with code **1** and writes both HTML and JSON reports.
 
-## Why existing tools miss it
+| Case | Verdict | Reason |
+| --- | --- | --- |
+| `same-project` | PASS | `SAME_SCOPE` |
+| `other-project` | VIOLATION | `SCOPE_MISMATCH` |
+| `missing-evidence` | INCONCLUSIVE | `EFFECT_MISSING` |
 
-**Dynamic BOLA/IDOR scanners** assume a flat ownership model: user A owns object X, so test whether user B can read X. Under that model the request above is correct — it is authorized for the scope it names. The violation only becomes visible once you know that `taskGroup` sits *under* a project, which sits under a tenant, and that the request mixed levels.
+![Captured Misbound CLI output showing sample verdicts and the resolved demo case](docs/demo-output.png)
 
-**Static "missing auth check" rules** look for handlers with no authorization call. Here the call is present and correct. The defect is in what it was passed, which a presence check cannot express.
+## Run it in CI
 
-Misbound targets the gap between them: authorization that is present, passing, and bound to the wrong thing.
+1. Declare a policy and stable case IDs in the test harness. Export object keys and parent keys from the test fixtures or a trusted data snapshot. For example, a `task.update` policy can require the task's parent project to match the authorized project.
+2. Export one final authorization decision per case. Record the scope that the application actually checked in `checked_scope`.
+3. Independently observe the returned test object, committed write, or confirmed absence of an effect. Join the observation to the decision by case ID. If the observer is unavailable, omit its row and keep the case in the bundle.
+4. Run `python3 -m misbound check path/to/evidence.json --out build/misbound` and retain its HTML and JSON outputs as CI artifacts. Store a baseline evidence bundle if the pipeline also compares runs.
 
-## How it works
+Use the [example bundle](examples/misbound-example.json) as a starting point and the [input schema](schemas/misbound-bundle.schema.json) to validate field names and types. The loader also checks duplicate IDs, references, and parent cycles. Keep test data anonymous and use opaque IDs when local identifiers can repeat across tenants. For shared resources, add an approved exception with the same case, policy, actor, and object.
 
-1. **Scope specification.** A short YAML file declares the containment hierarchy and which request fields carry each level.
+A verdict applies to the recorded case and the quality of its evidence. Missing evidence produces `INCONCLUSIVE`. A comparison marks a case `NOT_COMPARABLE` when evidence is missing or its inputs, policy, ownership, or exception have changed.
 
-   ```yaml
-   scopes:
-     - name: tenant
-     - name: project
-       parent: tenant
-       id_field: projectCode
+| Exit | `check` | `compare` |
+| --- | --- | --- |
+| 0 | All cases passed | All cases comparable; no new or persistent violations |
+| 1 | At least one violation | At least one new or persistent violation |
+| 2 | Input or output error | Input or output error |
+| 3 | Inconclusive case, with no violations | Incomparable case, with no new or persistent violations |
 
-   resources:
-     - name: taskGroup
-       scope: project
-       id_field: taskGroupId
-   ```
+## Tests
 
-2. **Tenant provisioning.** Two mutually isolated tenants are created against a local instance of the target.
+```sh
+python3 -m unittest discover -s tests -v
+```
 
-3. **Object graph construction.** An API trace (proxy capture or OpenAPI document) is replayed to learn which objects exist under which scope.
+The suite covers verdicts and reason codes, data validation, sharing, reading and writing, deterministic reports, comparison, and the demo through the CLI.
 
-4. **Cross-scope substitution.** For each request, scope identifiers and object identifiers are swapped *across levels of the hierarchy* rather than merely between peer users — the operation that flat scanners never generate.
+## Research background
 
-5. **Differential oracle.** Responses from the legitimate and substituted requests are compared to decide whether a boundary was actually crossed.
-
-6. **Reporting.** SARIF and HTML output. Every finding carries the exact request that reproduces it.
-
-An optional static pre-filter (tree-sitter) narrows which handlers get probed. It is **disabled by default**, requires no external AI service, and is fully deterministic — it reduces the candidate set, it does not decide findings.
-
-## Validation plan
-
-The following public disclosures motivate planned validation against vulnerable and fixed releases. No Misbound detection results are claimed for these cases.
+The following coordinated disclosures informed the project. The demo validates the implementation with synthetic applications and evidence.
 
 | Target | CVE | Vulnerable | Fixed |
 | --- | --- | --- | --- |
@@ -99,34 +87,12 @@ All three ToolJet CVE records below credit `owen050724` as reporter and list `3.
 | [CVE-2026-137534](https://www.cve.org/CVERecord?id=CVE-2026-137534) | [GHSA-fh59-qrp9-3r65](https://github.com/ToolJet/ToolJet/security/advisories/GHSA-fh59-qrp9-3r65) | Related research on disclosure of secret values in query metadata. Outside the scope-binding benchmark. |
 | [CVE-2026-137535](https://www.cve.org/CVERecord?id=CVE-2026-137535) | [GHSA-6c72-fxvv-xp9f](https://github.com/ToolJet/ToolJet/security/advisories/GHSA-6c72-fxvv-xp9f) | Extension candidate for organization/environment binding. Only the cross-workspace aspect is relevant to scope validation. |
 
-## Roadmap
+## References
 
-- [ ] Scope specification schema and parser
-- [ ] Tenant provisioning drivers
-- [ ] Object graph construction from API traces
-- [ ] Cross-scope substitution engine
-- [ ] Differential oracle
-- [ ] SARIF / HTML reporting
-- [ ] DolphinScheduler evaluation harness
-- [ ] ToolJet evaluation harness
-- [ ] Optional static candidate extractor
-
-## Scope and intended use
-
-Misbound is a defensive testing tool for systems you are authorized to test. All bundled evaluation targets run as **local Docker instances**. It performs state-changing requests by design and must never be pointed at production or at third-party deployments without written authorization.
-
-## Prior work
-
-Misbound builds on an existing body of authorization-testing tools and is deliberately scoped to what they do not cover.
-
-- **Autorize**, **Auth Analyzer** — request replay under a second identity. Peer-user model.
-- **[AuthProbe](https://github.com/jbarach2012/AuthProbe)**, **[GrantTrace](https://github.com/ysc070528/granttrace)**, **[AuthzTrace](https://pypi.org/project/authztrace/)**, **[PhaseAccess](https://pypi.org/project/phaseaccess/)** — OpenAPI-driven BOLA/IDOR scanners built on object ownership.
-- **[Semgrep](https://semgrep.dev/)**, **Klocwork** (`SPRING.AUTHZ.MISSING`) — static detection of absent authorization checks.
-- **AuthCheck** (Bauer et al., TAPAS 2019) — finite-state static analysis of authorization state.
-- **OWASP API Security Top 10**, API1:2023 Broken Object Level Authorization.
-
-None of these model containment hierarchies or generate cross-level identifier substitutions, which is the specific case Misbound addresses.
+- ResolverScope informed the use of synthetic fixtures and evidence-aware comparison. Misbound's evidence format, analyzer, reports, and demo were implemented for this project.
+- [RESTler resource hierarchy checker](https://github.com/microsoft/restler-fuzzer/blob/main/docs/user-guide/Checkers.md#resourcehierarchychecker) and [AuthzTrace](https://pypi.org/project/authztrace/#the-contract) are related approaches to testing resource hierarchies. Misbound consumes the final decision and independent effect already emitted by an integration test.
+- [OWASP API1:2023 Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/) describes the wider class of object authorization failures.
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+[Apache License 2.0](LICENSE).

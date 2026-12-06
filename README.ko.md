@@ -54,6 +54,10 @@ Wagtail CMS의 **일괄 게시 취소** 기능에서 같은 두 페이지를 선
 | 끔 | 선택한 `page.alpha.first`, `page.alpha.second` | `VERIFIED` (종료 코드 0) |
 | 켬 | 선택한 두 페이지와 첫 페이지의 하위 페이지 `page.alpha.child` | `BLOCKED` (종료 코드 1) |
 
+아래 터미널 화면에서 `BLOCKED` 판정과 함께 계획에 없던 변경 대상으로 `page.alpha.child`가 표시된다.
+
+![Wagtail verify 실행 화면. 예상하지 않은 변경 대상 page.alpha.child와 종료 코드 1이 표시된다](docs/wagtail-verify-terminal.png)
+
 이 실험에서 편집자는 하위 페이지의 게시를 취소할 권한도 가지고 있었고, Wagtail은 두 요청 모두에 HTTP 302를 반환하였다. 옵션을 켠 경우 Wagtail은 하위 페이지까지 게시를 취소하였다. `BLOCKED`는 이때 실제 변경이 검증 계획에서 정한 두 페이지의 범위를 벗어났음을 뜻한다. 별도의 대조 요청에서 게시가 취소된 페이지는 두 조건 모두 `page.alpha.control` 하나였다. [Wagtail 실행 방법과 관찰 범위](integrations/wagtail_bulk/README.md) · [두 판정이 나온 CI 로그](https://github.com/owen050724/Misbound/actions/runs/47637506638/job/146043978005) · [기본 SQLite 데모 계획](examples/plans/multi-document-edit.json)
 
 ### 내 테스트에 연결하기

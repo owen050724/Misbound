@@ -54,6 +54,10 @@ In Wagtail CMS, an editor selected the same two pages and submitted one **bulk u
 | Off | The two selected pages, `page.alpha.first` and `page.alpha.second` | `VERIFIED` (exit code 0) |
 | On | Both selected pages and the first page’s child, `page.alpha.child` | `BLOCKED` (exit code 1) |
 
+The terminal output names `page.alpha.child` as the unexpected write in the `BLOCKED` run.
+
+![Wagtail verify terminal output showing page.alpha.child under Unexpected writes and exit code 1](docs/wagtail-verify-terminal.png)
+
 The editor had permission to unpublish all three pages, and Wagtail returned HTTP 302 in both runs. With descendants included, Wagtail also unpublished the child. Misbound then reported **`BLOCKED`** because the committed changes included a page outside the plan’s two-page selection. In both runs, a separate control request unpublished only `page.alpha.control`. [Run the Wagtail integration](integrations/wagtail_bulk/README.md) · [CI run for both outcomes](https://github.com/owen050724/Misbound/actions/runs/47637506638/job/146043978005) · [SQLite demo plan](examples/plans/multi-document-edit.json)
 
 ### Use Misbound in your tests

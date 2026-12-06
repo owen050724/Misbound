@@ -26,6 +26,12 @@ class MultiDocumentDemoTests(unittest.TestCase):
             demo = cli("demo", "--engine", "sqlite", "--out", str(out))
             self.assertEqual(demo.returncode, 0, demo.stderr + demo.stdout)
             batch = out / "multi-document"
+
+            def verify(phase):
+                return cli("verify", "--plan", "examples/plans/multi-document-edit.json",
+                           "--before", str(batch / "before.json"), "--after", str(batch / f"{phase}.json"),
+                           "--out", str(out / f"manual-{phase}"))
+
             expected = ["task.alpha.draft", "task.alpha.notes"]
             for phase, extra, status, code in (("after", [], "VERIFIED", 0),
                                                ("extra", ["task.beta.review"], "BLOCKED", 1)):
@@ -36,10 +42,18 @@ class MultiDocumentDemoTests(unittest.TestCase):
                     self.assertEqual([row["outcome"] for row in decisions], ["ALLOW"])
                     self.assertEqual([row["changed_objects"] for row in writes], [expected + extra])
                     report_dir = out / f"manual-{phase}"
-                    command = cli("verify", "--plan", "examples/plans/multi-document-edit.json",
-                                  "--before", str(batch / "before.json"), "--after", str(batch / f"{phase}.json"),
-                                  "--out", str(report_dir))
+                    command = verify(phase)
                     self.assertEqual(command.returncode, code, command.stderr + command.stdout)
+                    self.assertEqual(command.stdout.splitlines()[0], f"multi-document-edit: {status}")
+                    self.assertNotIn("\x1b", command.stdout)
+                    if extra:
+                        self.assertRegex(command.stdout, r"Planned writes:.*task\.alpha\.draft.*task\.alpha\.notes")
+                        self.assertRegex(command.stdout, r"Unexpected writes:\s*task\.beta\.review\b")
+                        self.assertNotRegex(command.stdout, r"Planned writes:.*task\.beta\.review")
+                        self.assertNotIn("Missing writes:", command.stdout)
+                    else:
+                        self.assertNotIn("Unexpected writes:", command.stdout)
+                        self.assertNotIn("task.beta.review", command.stdout)
                     report = json.loads((report_dir / "verification.json").read_bytes())
                     self.assertEqual(report["status"], status)
                     case = next(row for row in report["cases"] if row["id"] == "batch-edit")
@@ -54,6 +68,15 @@ class MultiDocumentDemoTests(unittest.TestCase):
                     self.assertEqual(control["after"]["reason"], "EXPLICIT_SHARE")
                     self.assertEqual(case["after"]["reason"], "UNEXPECTED_WRITE" if extra else "SAME_SCOPE")
                     self.assertTrue((report_dir / "verification.html").is_file())
+
+            partial = json.loads((batch / "after.json").read_bytes())
+            observation = next(row for row in partial["observations"] if row["case_id"] == "batch-edit")
+            observation["changed_objects"] = ["task.alpha.draft"]
+            (batch / "partial.json").write_text(json.dumps(partial), encoding="utf-8")
+            command = verify("partial")
+            self.assertEqual(command.returncode, 1, command.stderr + command.stdout)
+            self.assertRegex(command.stdout, r"Missing writes:\s*task\.alpha\.notes\b")
+            self.assertNotIn("Unexpected writes:", command.stdout)
 
     def test_single_target_request_still_identifies_a_different_document_write(self):
         with _fixture() as (folder, db, writer):

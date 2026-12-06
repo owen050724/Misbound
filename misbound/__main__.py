@@ -105,6 +105,25 @@ def _verify(args):
     for phase, coverage in report["coverage"].items():
         print(f"{phase}: declared={coverage['declared']}/{coverage['planned']}, "
               f"evidenced={coverage['evidenced']}/{coverage['planned']}")
+    for case in report["cases"]:
+        if case["role"] != "FOCUS" and case["status"] == "SATISFIED":
+            continue
+        after = case["after"]
+        reason = after["reason"] if after is not None else "CASE_MISSING"
+        print(f"{case['id']}: {case['status']} ({reason})")
+        writes = after.get("write_set") if after is not None else None
+        if writes is not None:
+            print(f"  Planned writes: {', '.join(writes['expected']) or '(none)'}")
+            changed = writes["changed"]
+            observed = (', '.join(changed) or '(none)') if changed is not None else '(not recorded)'
+            print(f"  Observed writes: {observed}")
+            if writes["unexpected"]:
+                print(f"  Unexpected writes: {', '.join(writes['unexpected'])}")
+            if writes["missing"]:
+                print(f"  Missing writes: {', '.join(writes['missing'])}")
+        if case["status"] == "INSUFFICIENT":
+            for item in case["reasons"]:
+                print(f"  Evidence: {item['phase']} {item['code']} ({item['field']})")
     print(args.out / "verification.html")
     return report["exit_code"]
 

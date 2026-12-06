@@ -92,9 +92,17 @@ class VersionTwoTests(unittest.TestCase):
                          "--before", str(out / "case-missing-before.json"),
                          "--after", str(out / "case-missing-after.json"), "--out", str(out / "verify-manual"))
             self.assertEqual(result.returncode, 3, result.stderr)
+            self.assertEqual(result.stdout.splitlines()[0], "project-edit-repair: INSUFFICIENT")
+            self.assertIn("explicit-share", result.stdout)
             self.assertIn("declared=2/3", result.stdout)
             html = out / "verify-manual/verification.html"
             self.assertIn("CASE_MISSING", html.read_text())
+            result = cli("verify", "--plan", "examples/plans/project-edit.json",
+                         "--before", str(out / "case-missing-before.json"),
+                         "--after", str(out / "absent.json"), "--out", str(out / "verify-invalid"))
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("absent.json", result.stderr)
+            self.assertEqual(result.stdout, "")
             result = cli("check", str(out / "deny-all.json"), "--out", str(out / "check-deny-all"))
             self.assertEqual(result.returncode, 1, result.stderr)
 

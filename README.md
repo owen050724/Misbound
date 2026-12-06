@@ -77,7 +77,7 @@ An optional static pre-filter (tree-sitter) narrows which handlers get probed. I
 
 ## Validation plan
 
-Misbound is evaluated against real vulnerabilities with published vendor patches, using the patched release as a control. A finding must appear in the vulnerable version and disappear in the fixed one.
+The following public disclosures motivate planned validation against vulnerable and fixed releases. No Misbound detection results are claimed for these cases.
 
 | Target | CVE | Vulnerable | Fixed |
 | --- | --- | --- | --- |
@@ -85,9 +85,19 @@ Misbound is evaluated against real vulnerabilities with published vendor patches
 | Apache DolphinScheduler | [CVE-2026-71897](https://nvd.nist.gov/vuln/detail/CVE-2026-71897) | 3.4.2 | 3.4.3 |
 | Apache DolphinScheduler | [CVE-2026-66082](https://nvd.nist.gov/vuln/detail/CVE-2026-66082) | 3.4.2 | 3.4.3 |
 | Apache DolphinScheduler | [CVE-2026-66084](https://nvd.nist.gov/vuln/detail/CVE-2026-66084) | 3.4.2 | 3.4.3 |
-| ToolJet | [CVE-2026-73068](https://nvd.nist.gov/vuln/detail/CVE-2026-73068) | < v3.20.207-lts | v3.20.207-lts |
+| ToolJet | [CVE-2026-82872](https://www.cve.org/CVERecord?id=CVE-2026-82872) ([vendor advisory](https://github.com/ToolJet/ToolJet/security/advisories/GHSA-2jhv-482p-4php)) | < 3.16.208 | 3.16.208 |
 
-All five were found and reported by the author through coordinated disclosure, and are used here only because vendor advisories are already public.
+The four Apache records list Yeonoh Park among the credited finders. The [ToolJet CVE record](https://github.com/CVEProject/cvelistV5/blob/main/cves/2026/82xxx/CVE-2026-82872.json) credits `owen050724` as finder.
+
+### Related disclosures by the author
+
+All three ToolJet CVE records below credit `owen050724` as reporter and list `3.21.96-LTS` as unaffected. Their relevance to the scope-binding model differs.
+
+| Public record | Vendor advisory | Relevance |
+| --- | --- | --- |
+| [CVE-2026-137532](https://www.cve.org/CVERecord?id=CVE-2026-137532) | [GHSA-69p8-5h7m-23cm](https://github.com/ToolJet/ToolJet/security/advisories/GHSA-69p8-5h7m-23cm) | Adjacent ownership case. A file's workspace membership was not verified. A useful comparison with single-object authorization. |
+| [CVE-2026-137534](https://www.cve.org/CVERecord?id=CVE-2026-137534) | [GHSA-fh59-qrp9-3r65](https://github.com/ToolJet/ToolJet/security/advisories/GHSA-fh59-qrp9-3r65) | Related research on disclosure of secret values in query metadata. Outside the scope-binding benchmark. |
+| [CVE-2026-137535](https://www.cve.org/CVERecord?id=CVE-2026-137535) | [GHSA-6c72-fxvv-xp9f](https://github.com/ToolJet/ToolJet/security/advisories/GHSA-6c72-fxvv-xp9f) | Extension candidate for organization/environment binding. Only the cross-workspace aspect is relevant to scope validation. |
 
 ## Roadmap
 

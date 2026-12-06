@@ -9,7 +9,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 
-from .recorder import Decision, Effect, Recorder
+from .recorder import Decision, Recorder
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -18,6 +18,7 @@ _ACTOR = "actor.editor"
 _HOME = "project.alpha.docs"
 _OTHER = "project.beta.docs"
 _SHARED = "task.beta.shared-notes"
+_BATCH_TARGETS = ("task.alpha.draft", "task.alpha.notes")
 _CASES = {
     "same-project": ("task.alpha.draft", "ALLOW"),
     "other-project": ("task.beta.review", "DENY"),
@@ -89,10 +90,8 @@ def _snapshot(database: Path) -> _Snapshot:
     return _Snapshot(projects, tasks)
 
 
-def _observe_write(
-    before: _Snapshot, after: _Snapshot, planned: str,
-) -> tuple[str, Effect] | None:
-    """Attribute the observed committed revision, or leave uncertain cases unobserved."""
+def _changed_objects(before: _Snapshot, after: _Snapshot) -> list[str] | None:
+    """Return every committed revision change, or None for an unsupported state change."""
     if before.projects != after.projects or before.tasks.keys() != after.tasks.keys():
         return None
     changed = []
@@ -102,11 +101,7 @@ def _observe_write(
             return None
         if revision != new_revision:
             changed.append(key)
-    if not changed and planned in before.tasks:
-        return planned, "NO_EFFECT_CONFIRMED"
-    if len(changed) == 1:
-        return changed[0], "WRITE_COMMITTED"
-    return None
+    return sorted(changed)
 
 
 def _can_access(connection: sqlite3.Connection, task: str, actor: str, project: str, action: str) -> bool:
@@ -181,12 +176,23 @@ def _decision_logger(recorder: Recorder, case_id: str) -> Callable[[Decision, st
     return record
 
 
-def _record_observation(
-    recorder: Recorder, case_id: str, observed: tuple[str, Effect] | None,
+def _record_write(
+    recorder: Recorder, case_id: str, anchor: str, before: _Snapshot | None, after: _Snapshot | None,
+    *, complete_set: bool = False,
 ) -> None:
-    if observed is not None:
-        task, effect = observed
-        recorder.observe(case_id=case_id, ref=f"observer.{case_id}", object=task, effect=effect)
+    if before is None or after is None or anchor not in before.tasks:
+        return
+    changed = _changed_objects(before, after)
+    if changed is None:
+        _LOGGER.warning("Committed effect could not be attributed for %s", case_id)
+        return
+    effect = "WRITE_COMMITTED" if changed else "NO_EFFECT_CONFIRMED"
+    if complete_set or any(key != anchor for key in changed):
+        recorder.observe(case_id=case_id, ref=f"observer.{case_id}", object=anchor,
+                         effect=effect, changed_objects=changed)
+    else:
+        # Keep single-object evidence readable by existing v2 verifiers.
+        recorder.observe(case_id=case_id, ref=f"observer.{case_id}", object=anchor, effect=effect)
 
 
 def _try_snapshot(database: Path, case_id: str) -> _Snapshot | None:
@@ -216,16 +222,10 @@ def _run_scenario(
                 writer, task, actor=_ACTOR, project=_HOME,
                 record_decision=_decision_logger(recorder, case_id), decision_override=override,
             )
-            observed = None
             if observation_missing and case_id == "other-project":
                 _LOGGER.info("Observer disabled for %s in this fixture run", case_id)
             else:
-                after = _try_snapshot(database, case_id)
-                if before is not None and after is not None:
-                    observed = _observe_write(before, after, task)
-                    if observed is None:
-                        _LOGGER.warning("Committed effect could not be attributed for %s", case_id)
-            _record_observation(recorder, case_id, observed)
+                _record_write(recorder, case_id, task, before, _try_snapshot(database, case_id))
         return json.loads(recorder.export(folder / "evidence.json").read_bytes())
 
 
@@ -246,6 +246,37 @@ def build_sqlite_runs() -> dict[str, dict]:
     }
 
 
+def build_multi_document_run(name: str, *, before_fix: bool = False, extra_write: bool = False) -> dict:
+    """Collect one request per case, with an isolated DB and one writer transaction per request."""
+    control = "explicit-share"
+    case_id = "batch-edit"
+    outside, _ = _CASES["other-project"]
+    with _fixture() as (folder, database, writer):
+        with writer:
+            writer.execute("INSERT INTO tasks VALUES (?, ?, 0)", (_BATCH_TARGETS[1], _HOME))
+        initial = _snapshot(database)
+        recorder = _prepare_recorder(f"sqlite-batch-{name}", initial, (control,))
+        recorder.case(id=case_id, policy=_POLICY, actor=_ACTOR, context_scope=_HOME,
+                      object=_BATCH_TARGETS[0], expected_outcome="ALLOW", expected_writes=list(_BATCH_TARGETS))
+
+        _update(writer, _SHARED, actor=_ACTOR, project=_HOME, record_decision=_decision_logger(recorder, control))
+        before = _try_snapshot(database, control)
+        _record_write(recorder, control, _SHARED, initial, before)
+
+        allowed = all(_can_access(writer, task, _ACTOR, _HOME, "task.update") for task in _BATCH_TARGETS)
+        _decision_logger(recorder, case_id)("ALLOW" if allowed else "DENY", _HOME)
+        if allowed:
+            with writer:
+                writer.executemany("UPDATE tasks SET revision = revision + 1 WHERE id = ?",
+                                   [(task,) for task in _BATCH_TARGETS])
+                if before_fix or extra_write:
+                    # Model an unintended side effect in this local fixture, in the same transaction.
+                    writer.execute("UPDATE tasks SET revision = revision + 1 WHERE id = ?", (outside,))
+        _record_write(recorder, case_id, _BATCH_TARGETS[0], before, _try_snapshot(database, case_id),
+                      complete_set=True)
+        return json.loads(recorder.export(folder / "evidence.json").read_bytes())
+
+
 def commit_rollback_experiment() -> dict[str, dict]:
     """Collect evidence for equal application messages and distinct transaction effects."""
     results = {}
@@ -260,7 +291,7 @@ def commit_rollback_experiment() -> dict[str, dict]:
                 record_decision=_decision_logger(recorder, case_id), rollback=(tag == "rollback"),
             )
             after = _snapshot(database)
-            _record_observation(recorder, case_id, _observe_write(before, after, task))
+            _record_write(recorder, case_id, task, before, after)
             results[tag] = {
                 "bundle": json.loads(recorder.export(folder / "evidence.json").read_bytes()),
                 "app_result": message,
@@ -291,6 +322,6 @@ def build_read_example() -> dict:
             returned = _read(
                 writer, task, actor=_ACTOR, project=_HOME, record_decision=_decision_logger(recorder, case_id),
             )
-            observed = (task, "NO_EFFECT_CONFIRMED") if returned is None else (returned, "READ_RETURNED")
-            _record_observation(recorder, case_id, observed)
+            recorder.observe(case_id=case_id, ref=f"observer.{case_id}", object=returned or task,
+                             effect="NO_EFFECT_CONFIRMED" if returned is None else "READ_RETURNED")
         return json.loads(recorder.export(folder / "evidence.json").read_bytes())

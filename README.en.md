@@ -45,6 +45,17 @@ The wiki’s original save test passed before the fix because the new text reall
 
 With all three requests, `verify` returned `VERIFIED` (3/3). With the same plan and the shared-edit test omitted after the fix, it returned `INSUFFICIENT` (2/3). The other two cases passed, but neither showed whether shared edits still worked. [Reproduce the experiment](integrations/django_wiki/README.md) · [CI log for both verdicts](https://github.com/owen050724/Misbound/actions/runs/47627471168/job/146012110379)
 
+### Edit two documents in one request
+
+The SQLite demo sends one request to edit `task.alpha.draft` and `task.alpha.notes`. Before the fix, the same transaction also changes `task.beta.review` in another project. The verification plan checks that the fix preserves both intended edits and stops the third write. [Verification plan](examples/plans/multi-document-edit.json)
+
+| Documents changed after the fix | `verify` result | Generated report |
+| --- | --- | --- |
+| The two planned documents | `VERIFIED` (exit code 0) | `build/demo/multi-document/verify/verification.html` |
+| Both planned documents and `task.beta.review` in another project | `BLOCKED` (exit code 1) | `build/demo/multi-document/verify-extra/verification.html` |
+
+In your own test, list the document IDs that should change in `expected_writes` before the request runs. Use a separate connection to read revisions before and after the request in a test database with no concurrent writers. Record **every** document ID that changed in `changed_objects`. Checking only the planned documents would hide writes to other documents. If you cannot establish the full set, omit the observation. In this example, `verify` then returns `INSUFFICIENT` (exit code 3).
+
 ### Use Misbound in your tests
 
 1. Write a verification plan that specifies who should be able to edit each object. [Example wiki plan](integrations/django_wiki/reviewed-plan.json)

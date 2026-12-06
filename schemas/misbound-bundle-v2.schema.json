@@ -77,6 +77,13 @@
         }
       ]
     },
+    "objectIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    },
     "policy": {
       "type": "object",
       "additionalProperties": false,
@@ -162,6 +169,11 @@
             "DENY"
           ],
           "description": "Optional test intent, declared before running the case."
+        },
+        "expected_writes": {
+          "$ref": "#/$defs/objectIds",
+          "minItems": 1,
+          "description": "Complete set of resources this request should change on success. Includes the case object. Every member must be a declared node of the write policy's resource type."
         }
       }
     },
@@ -227,6 +239,17 @@
             "DOMAIN_AUDIT",
             "TEST_OBSERVER"
           ]
+        },
+        "changed_objects": {
+          "$ref": "#/$defs/objectIds",
+          "description": "Complete set of object IDs observed to change in this isolated request. The observation object names the request target even if it did not change. An empty array confirms no committed writes."
+        }
+      },
+      "dependentSchemas": {
+        "changed_objects": {
+          "if": { "properties": { "changed_objects": { "minItems": 1 } } },
+          "then": { "properties": { "effect": { "const": "WRITE_COMMITTED" } } },
+          "else": { "properties": { "effect": { "const": "NO_EFFECT_CONFIRMED" } } }
         }
       }
     },

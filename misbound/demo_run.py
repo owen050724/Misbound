@@ -7,7 +7,7 @@ from .bundle import load_bundle, validate_bundle
 from .check import check_exit, evaluate
 from .compare import compare, compare_exit
 from .reports import write_diff, write_experiment, write_json, write_report, write_verification
-from .sqlite_demo import build_sqlite_runs, commit_rollback_experiment
+from .sqlite_demo import build_multi_document_run, build_sqlite_runs, commit_rollback_experiment
 from .verify import load_plan, verify
 
 
@@ -45,6 +45,23 @@ def _run_experiment(out: Path):
         and (rollback["revision_before"], rollback["revision_after"], rollback["behavior"]) == (0, 0, "MISMATCH")
         and all(row["without_observer_behavior"] == "UNKNOWN" for row in experiment.values())
     )
+
+
+def _run_multi_document(out: Path, plan_path: Path) -> bool:
+    plan = load_plan(plan_path)
+    before_path = out / "before.json"
+    write_json(before_path, build_multi_document_run("before", before_fix=True))
+    before = load_bundle(before_path)
+    statuses = []
+    for name, directory in (("after", "verify"), ("extra", "verify-extra")):
+        path = out / f"{name}.json"
+        write_json(path, build_multi_document_run(name, extra_write=(name == "extra")))
+        report = verify(plan, before, load_bundle(path))
+        write_verification(out / directory, report)
+        print(f"multi-document/{name}: {report['status']}")
+        print(out / directory / "verification.html")
+        statuses.append(report["status"])
+    return statuses == ["VERIFIED", "BLOCKED"]
 
 
 def run_sqlite_demo(out: Path) -> int:
@@ -87,7 +104,9 @@ def run_sqlite_demo(out: Path) -> int:
             and Counter(row["classification"] for row in diff["cases"]) == security
             and Counter(row["behavior_change"] for row in diff["cases"]) == behavior
         )
-    success = _run_experiment(out / "commit-rollback") and all(outcomes)
+    outcomes.append(_run_experiment(out / "commit-rollback"))
+    outcomes.append(_run_multi_document(out / "multi-document", plan_path.with_name("multi-document-edit.json")))
+    success = all(outcomes)
     if not success:
         print("SQLite demo did not match expected results.")
     return 0 if success else 1

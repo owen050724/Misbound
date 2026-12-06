@@ -1,11 +1,12 @@
 """Verify a reviewed plan against two recorded runs."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
 from .bundle import Bundle, _check_object, _identifier, parse_json, validate_bundle
-from .compare import case_contract, compare
+from .check import evaluate
+from .compare import case_contract
 
 
 @dataclass(frozen=True)
@@ -16,6 +17,7 @@ class ReviewedPlan:
     controls: dict[str, str]
     sha256: str
     focus_before_reason: str = "SCOPE_MISMATCH"
+    focus_after_reason: str = "DENIED_NO_EFFECT"
 
 
 def _require_fields(value, fields, path):
@@ -60,14 +62,18 @@ def load_plan(path: Path) -> ReviewedPlan:
     focus = data["focus"]
     _require_fields(focus, ("case_id", "before_reason", "after_reason"), "$.focus")
     focus_id = focus["case_id"]
-    focus_case = _plan_case(contract, focus_id, "DENY", "$.focus.case_id")
+    before_reason = focus["before_reason"]
+    if before_reason not in ("SCOPE_MISMATCH", "SAME_SCOPE", "UNEXPECTED_WRITE"):
+        raise ValueError("$.focus.before_reason: expected SCOPE_MISMATCH, SAME_SCOPE or UNEXPECTED_WRITE")
+    bulk_repair = before_reason == "UNEXPECTED_WRITE"
+    focus_case = _plan_case(contract, focus_id, "ALLOW" if bulk_repair else "DENY", "$.focus.case_id")
     if contract.policies[focus_case["policy"]]["required_effect"] != "WRITE_COMMITTED":
         raise ValueError("$.focus.case_id: expected a write policy")
-    before_reason = focus["before_reason"]
-    if before_reason not in ("SCOPE_MISMATCH", "SAME_SCOPE"):
-        raise ValueError("$.focus.before_reason: expected SCOPE_MISMATCH or SAME_SCOPE")
-    if focus["after_reason"] != "DENIED_NO_EFFECT":
-        raise ValueError("$.focus.after_reason: expected DENIED_NO_EFFECT")
+    if bulk_repair and "expected_writes" not in focus_case:
+        raise ValueError("$.focus.case_id: UNEXPECTED_WRITE requires explicit expected_writes")
+    after_reasons = ("SAME_SCOPE", "EXPLICIT_SHARE") if bulk_repair else ("DENIED_NO_EFFECT",)
+    if focus["after_reason"] not in after_reasons:
+        raise ValueError(f"$.focus.after_reason: expected {' or '.join(after_reasons)}")
 
     if not isinstance(data["controls"], list) or not data["controls"]:
         raise ValueError("$.controls: expected at least one control")
@@ -86,7 +92,7 @@ def load_plan(path: Path) -> ReviewedPlan:
     if {focus_id, *controls} != contract.cases.keys():
         raise ValueError("$.contract.cases: every case must be assigned exactly one role")
     return ReviewedPlan(data["id"], contract, focus_id, controls, sha256(raw).hexdigest(),
-                        focus_before_reason=before_reason)
+                        focus_before_reason=before_reason, focus_after_reason=focus["after_reason"])
 
 
 def _reason(code, phase, field):
@@ -101,6 +107,10 @@ def _contract_changes(expected, actual, case_id):
     ]
     if expected.cases[case_id]["expected_outcome"] != actual.cases[case_id].get("expected_outcome"):
         fields.append("expected_outcome")
+    if expected.cases[case_id].get("expected_writes") != actual.cases[case_id].get("expected_writes"):
+        fields.append("expected_writes")
+    elif left["write_lineages"] != right["write_lineages"]:
+        fields.append("write_lineages")
     fields.extend(
         field for field in ("policy", "context_lineage", "object_lineage", "override")
         if left[field] != right[field] and field not in fields
@@ -122,18 +132,27 @@ def _inspect(plan, bundle, case_id, report, phase):
         reasons.append(_reason("EVIDENCE_MISSING", phase, "decision"))
     if observation is None:
         reasons.append(_reason("EVIDENCE_MISSING", phase, "observation"))
+    elif "expected_writes" in case and "changed_objects" not in observation:
+        reasons.append(_reason("EVIDENCE_MISSING", phase, "observation.changed_objects"))
     elif (observation["object"] != case["object"]
           or bundle.nodes[case["object"]]["type"] != bundle.policies[case["policy"]]["resource_type"]):
         reasons.append(_reason("EVIDENCE_MISSING", phase, "observation.object"))
     return not reasons, reasons
 
 
-def _assertions(row, phase, baseline_reason, pass_reason, evidenced):
+def _assertions(row, phase, baseline_reason, pass_reason, evidenced, targets):
     """Explain required outcomes after a case has been matched to its plan."""
     if phase == "before" and baseline_reason is not None:
-        # Both accepted reasons require an allowed, committed write to the observed object.
-        # The application may have checked its correct scope and still violated the planned denial.
-        if evidenced and (row["reason"], row["behavior"]) != (baseline_reason, "MISMATCH"):
+        writes = row.get("write_set")
+        baseline_matches = (row["reason"], row["behavior"]) == (baseline_reason, "MISMATCH")
+        if writes is not None:
+            if baseline_reason == "UNEXPECTED_WRITE":
+                # Prove the requested edit succeeded and also changed an unintended document.
+                baseline_matches = (baseline_matches and row["decision_outcome"] == "ALLOW"
+                                    and not writes["missing"] and bool(writes["unexpected"]))
+            else:
+                baseline_matches = baseline_matches and writes["changed"] == targets
+        if evidenced and not baseline_matches:
             return [_reason("BASELINE_NOT_ESTABLISHED", phase, "reason")]
         return []
 
@@ -150,30 +169,52 @@ def _assertions(row, phase, baseline_reason, pass_reason, evidenced):
     return reasons
 
 
+def _reviewed_report(plan, bundle):
+    """Keep runtime evidence, but pin the write targets for identifiable planned requests."""
+    cases = bundle.cases.copy()
+    for key in plan.contract.cases.keys() & cases.keys():
+        planned, actual = plan.contract.cases[key], cases[key]
+        if "expected_writes" not in planned and "expected_writes" not in actual:
+            continue
+        if any(planned[field] != actual[field] for field in ("actor", "object", "policy", "context_scope")):
+            continue
+        case = dict(actual, expected_outcome=planned["expected_outcome"])
+        if "expected_writes" in planned:
+            case["expected_writes"] = planned["expected_writes"]
+        else:
+            case.pop("expected_writes", None)
+        cases[key] = case
+    return evaluate(replace(bundle, cases=cases))
+
+
 def verify(plan: ReviewedPlan, before: Bundle, after: Bundle) -> dict:
     """Recompute evidence and evaluate a specific repair and its controls."""
     if before.schema_version != 2 or after.schema_version != 2:
         raise ValueError("verify requires version 2 evidence bundles for before and after")
-    diff = compare(before, after)
-    rows = {row["id"]: row for row in diff["cases"]}
     planned = plan.contract.cases
     phases = {"before": before, "after": after}
+    reports = {phase: _reviewed_report(plan, bundle) for phase, bundle in phases.items()}
+    rows = {phase: {row["id"]: row for row in report["cases"]} for phase, report in reports.items()}
     evidence = dict.fromkeys(phases, 0)
     cases, blockers = [], []
     definite = {"BEHAVIOR_MISMATCH", "SECURITY_VIOLATION", "REQUIRED_REASON_MISMATCH"}
     for case_id in sorted(planned):
         focus = case_id == plan.focus_id
         baseline_reason = plan.focus_before_reason if focus else None
-        pass_reason = "DENIED_NO_EFFECT" if focus else plan.controls[case_id]
-        stage_rows = {phase: rows.get(case_id, {}).get(phase) for phase in phases}
+        pass_reason = plan.focus_after_reason if focus else plan.controls[case_id]
+        targets = planned[case_id].get("expected_writes", [planned[case_id]["object"]])
+        stage_rows = {phase: rows[phase].get(case_id) for phase in phases}
         case_reasons = []
         for phase, bundle in phases.items():
             report = stage_rows[phase]
             observed, reasons = _inspect(plan, bundle, case_id, report, phase)
             evidence[phase] += observed
             case_reasons.extend(reasons)
-            if report is not None and not any(reason["code"] == "PLAN_DRIFT" for reason in reasons):
-                case_reasons.extend(_assertions(report, phase, baseline_reason, pass_reason, observed))
+            drift = any(reason["code"] == "PLAN_DRIFT" for reason in reasons)
+            if report is not None:
+                complete_writes = report.get("write_set", {}).get("changed") is not None
+                if not drift or complete_writes:
+                    case_reasons.extend(_assertions(report, phase, baseline_reason, pass_reason, observed, targets))
         contradicted = any(r["phase"] == "after" and r["code"] in definite for r in case_reasons)
         cases.append({
             "id": case_id,
@@ -183,16 +224,13 @@ def verify(plan: ReviewedPlan, before: Bundle, after: Bundle) -> dict:
             **stage_rows,
         })
 
-    for case_id, row in sorted(rows.items()):
-        report = row["after"]
-        if report is None:
-            continue
+    for case_id, report in rows["after"].items():
         if report["verdict"] == "VIOLATION":
             blockers.append({"id": case_id, "code": "SECURITY_VIOLATION", "field": "verdict"})
         if report["behavior"] == "MISMATCH":
             blockers.append({"id": case_id, "code": "BEHAVIOR_MISMATCH", "field": "behavior"})
-    current_counts = diff["current_counts"]
-    behavior_counts = diff["current_behavior_counts"]
+    current_counts = reports["after"]["counts"]
+    behavior_counts = reports["after"]["behavior_counts"]
     if blockers or any(case["status"] == "CONTRADICTED" for case in cases):
         status, code = "BLOCKED", 1
     elif current_counts["INCONCLUSIVE"] or behavior_counts["UNKNOWN"] or any(

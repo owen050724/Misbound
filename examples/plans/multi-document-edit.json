@@ -1,0 +1,35 @@
+{
+  "plan_version": 1,
+  "id": "multi-document-edit",
+  "contract": {
+    "policies": [
+      {"id": "task-in-project", "action": "task.update", "scope_type": "project", "resource_type": "task", "required_effect": "WRITE_COMMITTED"}
+    ],
+    "nodes": [
+      {"key": "tenant.alpha", "type": "tenant", "parent": null},
+      {"key": "tenant.beta", "type": "tenant", "parent": null},
+      {"key": "project.alpha.docs", "type": "project", "parent": "tenant.alpha"},
+      {"key": "project.beta.docs", "type": "project", "parent": "tenant.beta"},
+      {"key": "task.alpha.draft", "type": "task", "parent": "project.alpha.docs"},
+      {"key": "task.alpha.notes", "type": "task", "parent": "project.alpha.docs"},
+      {"key": "task.beta.review", "type": "task", "parent": "project.beta.docs"},
+      {"key": "task.beta.shared-notes", "type": "task", "parent": "project.beta.docs"}
+    ],
+    "cases": [
+      {
+        "id": "batch-edit", "policy": "task-in-project", "actor": "actor.editor",
+        "context_scope": "project.alpha.docs", "object": "task.alpha.draft", "expected_outcome": "ALLOW",
+        "expected_writes": ["task.alpha.draft", "task.alpha.notes"]
+      },
+      {
+        "id": "explicit-share", "policy": "task-in-project", "actor": "actor.editor",
+        "context_scope": "project.alpha.docs", "object": "task.beta.shared-notes", "expected_outcome": "ALLOW"
+      }
+    ],
+    "overrides": [
+      {"case_id": "explicit-share", "policy": "task-in-project", "actor": "actor.editor", "object": "task.beta.shared-notes"}
+    ]
+  },
+  "focus": {"case_id": "batch-edit", "before_reason": "UNEXPECTED_WRITE", "after_reason": "SAME_SCOPE"},
+  "controls": [{"case_id": "explicit-share", "pass_reason": "EXPLICIT_SHARE"}]
+}

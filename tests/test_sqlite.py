@@ -6,7 +6,7 @@ import unittest
 from misbound.bundle import load_bundle
 from misbound.check import evaluate
 from misbound.sqlite_demo import (
-    _fixture, _observe_write, _snapshot, build_read_example, build_sqlite_runs, commit_rollback_experiment,
+    _changed_objects, _fixture, _snapshot, build_read_example, build_sqlite_runs, commit_rollback_experiment,
 )
 
 
@@ -43,20 +43,18 @@ class SqliteDemoTest(unittest.TestCase):
             self.assertEqual(bundle["overrides"], [])
             self.assertEqual({row["case_id"] for row in bundle["observations"]}, {"same-project", "other-project"})
 
-    def test_independent_observer_attributes_actual_single_changed_object(self):
+    def test_independent_observer_collects_all_committed_changes(self):
         with _fixture() as (_, database, writer):
             original = _snapshot(database)
             writer.execute("UPDATE tasks SET revision = revision + 1 WHERE id = ?", ("task.beta.review",))
             self.assertEqual(_snapshot(database), original)
             writer.commit()
             after = _snapshot(database)
-            self.assertEqual(
-                _observe_write(original, after, "task.alpha.draft"),
-                ("task.beta.review", "WRITE_COMMITTED"),
-            )
+            self.assertEqual(_changed_objects(original, after), ["task.beta.review"])
             writer.execute("UPDATE tasks SET revision = revision + 1 WHERE id = ?", ("task.alpha.draft",))
             writer.commit()
-            self.assertIsNone(_observe_write(original, _snapshot(database), "task.alpha.draft"))
+            self.assertEqual(_changed_objects(original, _snapshot(database)),
+                             ["task.alpha.draft", "task.beta.review"])
 
     def test_observer_rejects_ownership_changes(self):
         with _fixture() as (_, database, writer):
@@ -66,7 +64,7 @@ class SqliteDemoTest(unittest.TestCase):
                 ("project.beta.docs", "task.alpha.draft"),
             )
             writer.commit()
-            self.assertIsNone(_observe_write(original, _snapshot(database), "task.alpha.draft"))
+            self.assertIsNone(_changed_objects(original, _snapshot(database)))
 
     def test_read_observations_come_from_the_returned_identity(self):
         bundle = build_read_example()

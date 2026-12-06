@@ -112,9 +112,11 @@ def write_json(path: Path, data: dict) -> None:
     _write_text(path, json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
 
 
-def _value(value: str | None) -> str:
+def _value(value: str | list[str] | None) -> str:
     if value is None:
         return '<span class="unavailable">Unavailable</span>'
+    if isinstance(value, list):
+        return ", ".join(_value(key) for key in value) or "None"
     return f"<code>{escape(value)}</code>"
 
 
@@ -124,6 +126,15 @@ def _fields(case: dict, labels: tuple[tuple[str, str], ...]) -> str:
         for key, label in labels
     )
     return f'<dl class="fields">{entries}</dl>'
+
+
+def _write_set_fields(case: dict) -> str:
+    if "write_set" not in case:
+        return ""
+    return _fields(case["write_set"], (
+        ("expected", "Planned writes"), ("changed", "Observed writes"),
+        ("unexpected", "Unplanned writes"), ("missing", "Planned writes missing"),
+    ))
 
 
 def _case_row(case: dict) -> str:
@@ -153,7 +164,7 @@ def _case_row(case: dict) -> str:
                 <p class="reason">{_value(case["reason"])}</p>{behavior}
               </td>
               <td>{scope}</td>
-              <td>{evidence}</td>
+              <td>{evidence}{_write_set_fields(case)}</td>
             </tr>"""
 
 
@@ -262,7 +273,7 @@ def _evidence_cell(row: dict | None, fallback_verdict: str | None = None) -> str
     return (
         f'{_status(row.get("verdict"))} {_status(row.get("behavior"))}'
         f'<p class="reason">{_value(row.get("reason"))} {_value(row.get("behavior_reason"))}</p>'
-        f'{decision}'
+        f'{decision}{_write_set_fields(row)}'
     )
 
 

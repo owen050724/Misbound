@@ -12,6 +12,7 @@ def case_contract(bundle, case_id):
         "policy": bundle.policies[case["policy"]],
         "context_lineage": tuple(bundle.lineage(case["context_scope"])),
         "object_lineage": tuple(bundle.lineage(case["object"])),
+        "write_lineages": {key: tuple(bundle.lineage(key)) for key in case.get("expected_writes", ())},
         "override": {key: value for key, value in override.items() if key != "ref"},
     }
 

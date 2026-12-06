@@ -105,7 +105,7 @@ def _load_rows(data):
         rows[name], locations[name] = {}, {}
         for index, item in enumerate(items):
             path = f"$.{name}[{index}]"
-            _validate_row(name, item, path, data["schema_version"])
+            item = _validate_row(name, item, path, data["schema_version"])
             index_field = INDEX_FIELDS[name]
             key = item[index_field]
             if key in rows[name]:
@@ -122,19 +122,44 @@ def _load_rows(data):
 
 
 def _validate_row(name, item, path, version):
+    """Validate a row and copy its set-valued fields into canonical order."""
     fields = FIELDS[name]
     if name == "cases" and version == 2:
-        fields = {**fields, "expected_outcome": ("ALLOW", "DENY")}
-    required = fields.keys() - {"required_effect", "expected_outcome"}
+        fields = {**fields, "expected_outcome": ("ALLOW", "DENY"), "expected_writes": list}
+    elif name == "observations" and version == 2:
+        fields = {**fields, "changed_objects": list}
+    required = fields.keys() - {"required_effect", "expected_outcome", "expected_writes", "changed_objects"}
     _check_object(item, path, required, fields)
     for field, value in item.items():
         rule = fields[field]
         field_path = f"{path}.{field}"
-        if isinstance(rule, tuple):
+        if rule is list:
+            if not isinstance(value, list):
+                raise ValueError(f"{field_path}: expected an array of object IDs")
+            for index, key in enumerate(value):
+                _identifier(key, f"{field_path}[{index}]")
+            if len(value) != len(set(value)):
+                raise ValueError(f"{field_path}: duplicate object ID")
+            item = {**item, field: sorted(value)}
+        elif isinstance(rule, tuple):
             if value not in rule:
                 raise ValueError(f"{field_path}: expected one of {', '.join(rule)}")
         elif rule is str or value is not None:
             _identifier(value, field_path)
+    if "expected_writes" in item and item["object"] not in item["expected_writes"]:
+        raise ValueError(f"{path}.expected_writes: must include the case object")
+    if "changed_objects" in item:
+        effect = "WRITE_COMMITTED" if item["changed_objects"] else "NO_EFFECT_CONFIRMED"
+        if item["effect"] != effect:
+            raise ValueError(f"{path}.effect: changed_objects requires {effect}")
+    return item
+
+
+def _check_write_observation(row, case, policy, path):
+    if row["object"] != case["object"]:
+        raise ValueError(f"{path}.object: expected the request's case object")
+    if policy["required_effect"] != "WRITE_COMMITTED":
+        raise ValueError(f"{path}.changed_objects: requires a write policy")
 
 
 def _check_references(bundle, locations):
@@ -160,8 +185,16 @@ def _check_references(bundle, locations):
         require(case["policy"], bundle.policies, f"{path}.policy")
         require(case["object"], bundle.nodes, f"{path}.object")
         require(case["context_scope"], bundle.nodes, f"{path}.context_scope")
-        if bundle.nodes[case["context_scope"]]["type"] != bundle.policies[case["policy"]]["scope_type"]:
+        policy = bundle.policies[case["policy"]]
+        if bundle.nodes[case["context_scope"]]["type"] != policy["scope_type"]:
             raise ValueError(f"{path}.context_scope: node type differs from policy scope_type")
+        if "expected_writes" in case:
+            if policy["required_effect"] != "WRITE_COMMITTED":
+                raise ValueError(f"{path}.expected_writes: requires a write policy")
+            for object_id in case["expected_writes"]:
+                require(object_id, bundle.nodes, f"{path}.expected_writes")
+                if bundle.nodes[object_id]["type"] != policy["resource_type"]:
+                    raise ValueError(f"{path}.expected_writes: {object_id!r} differs from policy resource_type")
     for name in ("decisions", "observations", "overrides"):
         for case_id, row in getattr(bundle, name).items():
             path = locations[name][case_id]
@@ -170,6 +203,9 @@ def _check_references(bundle, locations):
                 require(row["checked_scope"], bundle.nodes, f"{path}.checked_scope")
             if name == "observations":
                 require(row["object"], bundle.nodes, f"{path}.object")
+                if "changed_objects" in row:
+                    case = bundle.cases[case_id]
+                    _check_write_observation(row, case, bundle.policies[case["policy"]], path)
             if name == "overrides":
                 for field in ("policy", "actor", "object"):
                     if row[field] != bundle.cases[case_id][field]:

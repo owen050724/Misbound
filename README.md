@@ -45,6 +45,17 @@ django-wiki 0.13.0에서 한 사용자가 문서 세 개를 편집하는 상황�
 
 세 요청을 모두 실행한 결과는 `VERIFIED`(3/3)입니다. 같은 계획으로 수정 후 공유 편집 테스트만 생략하면 `INSUFFICIENT`(2/3)가 됩니다. 나머지 두 사례가 통과해도 공유 편집이 유지됐는지는 확인할 수 없기 때문입니다. [실험 재현 방법](integrations/django_wiki/README.ko.md) · [두 판정이 나온 CI 로그](https://github.com/owen050724/Misbound/actions/runs/47627471168/job/146012110379)
 
+### 한 요청에서 문서 두 개를 함께 편집하기
+
+위 SQLite 데모는 한 요청으로 `task.alpha.draft`와 `task.alpha.notes`를 편집합니다. 수정 전에는 같은 트랜잭션에서 다른 프로젝트의 `task.beta.review`까지 바뀝니다. 같은 계획으로 수정 후 결과를 비교해 두 문서의 편집은 유지되고 세 번째 문서의 변경만 사라졌는지 확인합니다. [검증 계획](examples/plans/multi-document-edit.json)
+
+| 수정 후 실제로 바뀐 문서 | `verify` 결과 | 데모가 생성한 보고서 |
+| --- | --- | --- |
+| 계획에 있는 두 문서 | `VERIFIED` (종료 코드 0) | `build/demo/multi-document/verify/verification.html` |
+| 두 문서와 다른 프로젝트의 `task.beta.review` | `BLOCKED` (종료 코드 1) | `build/demo/multi-document/verify-extra/verification.html` |
+
+내 테스트에서는 `expected_writes`에 바뀌어야 할 문서 ID를 미리 적으세요. 다른 쓰기 작업이 없는 테스트 DB에서 별도 연결로 요청 전후의 리비전을 읽고, 실제로 바뀐 문서 ID **전체**를 `changed_objects`에 기록하세요. 계획에 있는 문서만 조회하면 다른 문서에 저장된 변경을 놓칩니다. 전체 변경 목록을 확인할 수 없으면 관찰을 생략하세요. 이 경우 `verify`는 `INSUFFICIENT`(종료 코드 3)를 반환합니다.
+
 ### 내 테스트에 연결하기
 
 1. 누가 어떤 객체를 편집할 수 있어야 하는지 검증 계획에 적으세요. [위키 검증 계획](integrations/django_wiki/reviewed-plan.json)

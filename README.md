@@ -8,7 +8,8 @@ Verify the change against the records your application actually saved.</p>
 From the repository root, run the SQLite demo with **Python 3.11+**. It uses the standard library.
 
 ```sh
-python3 -m misbound demo --engine sqlite --out build/demo
+python3 -m misbound demo \
+  --engine sqlite --out build/demo
 ```
 
 Open **`build/demo/verify/verification.html`**. The first result is **`VERIFIED` · 3/3**. The out-of-scope edit stopped, the owner could still edit, and the explicitly shared edit still worked.

@@ -8,10 +8,11 @@
 저장소 루트에서 **Python 3.11 이상**으로 SQLite 데모를 실행한다. 표준 라이브러리만 사용한다.
 
 ```sh
-python3 -m misbound demo --engine sqlite --out build/demo
+python3 -m misbound demo \
+  --engine sqlite --out build/demo
 ```
 
-브라우저에서 **`build/demo/verify/verification.html`**을 연다. 첫 결과는 **`VERIFIED` · 3/3**이다. 범위 밖 편집은 차단됐고, 소유자와 명시적으로 공유받은 사용자는 계속 편집할 수 있었다.
+브라우저에서 `build/demo/verify/verification.html`을 연다. 첫 결과는 **`VERIFIED` · 3/3**이다. 범위 밖 편집은 차단됐고, 소유자와 명시적으로 공유받은 사용자는 계속 편집할 수 있었다.
 
 ## 작동 원리
 
@@ -33,7 +34,7 @@ python3 -m misbound demo --engine sqlite --out build/demo
 
 **기존 테스트가 놓친 것은 무엇일까?** 수정 전에는 원치 않은 편집도 위키의 저장 테스트를 통과했다. 실제로 새 본문이 저장됐기 때문이다. Misbound는 그 저장이 ‘이 문서는 편집할 수 없어야 한다’는 계획과 어긋났음을 잡았다.
 
-권한 수정 후 세 편집을 모두 실행하면 **`VERIFIED` (3/3)**였다. 같은 계획을 두고 공유 편집 테스트 하나만 빼고 다시 실행하자 **`INSUFFICIENT` (2/3)**가 됐다. [두 실행 재현하기](integrations/django_wiki/README.ko.md) · [실제 CI 로그](https://github.com/owen050724/Misbound/actions/runs/47627471168/job/146012110379)
+권한 수정 후 세 편집을 모두 실행한 결과는 `VERIFIED`(3/3)였다. 같은 계획을 두고 공유 편집 테스트 하나만 빼자 `INSUFFICIENT`(2/3)가 됐다. [두 실행 재현하기](integrations/django_wiki/README.ko.md) · [실제 CI 로그](https://github.com/owen050724/Misbound/actions/runs/47627471168/job/146012110379)
 
 <details>
 <summary>세 편집을 모두 실행한 위키 보고서 보기</summary>

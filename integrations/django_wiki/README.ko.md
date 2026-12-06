@@ -14,10 +14,11 @@ python3.12 -m venv .venv-wiki
 python -m pip install -r integrations/django_wiki/requirements.txt
 python -m integrations.django_wiki.run --out build/django-wiki
 python -m integrations.django_wiki.policy build/django-wiki
+python -m misbound compare build/django-wiki/before/bundle.json build/django-wiki/after/bundle.json --out build/django-wiki/diff
 python -m unittest integrations.django_wiki.test_policy -v
 ```
 
-`build/django-wiki/` 아래 `before/check/report.html`과 `after/check/report.html`을 열면 각 문서의 판정을 볼 수 있다. 두 디렉터리의 `observation.json`에는 앱 응답과 권한 결정, DB에서 읽은 값이 있다. `bundle.json`은 Misbound 명령에 사용하는 입력이다. `policy-comparison.json`은 정상 편집과 공유 편집이 유지됐는지, 범위 밖 편집이 차단됐는지, 실제 문서 계층과 저장 결과가 의도한 정책과 일치하는지를 종합한다.
+`build/django-wiki/diff/diff.html`을 열면 세 문서의 수정 전후 결과를 한눈에 비교할 수 있다. `build/django-wiki/` 아래 `before/check/report.html`과 `after/check/report.html`을 열면 각 문서의 판정을 볼 수 있다. 두 디렉터리의 `observation.json`에는 앱 응답과 권한 결정, DB에서 읽은 값이 있다. `bundle.json`은 Misbound 명령에 사용하는 입력이다. `policy-comparison.json`은 정상 편집과 공유 편집이 유지됐는지, 범위 밖 편집이 차단됐는지, 실제 문서 계층과 저장 결과가 의도한 정책과 일치하는지를 종합한다.
 
 | 문서 | 원본 저장 성공 테스트, 수정 전 → 후 | 같은 POST의 응답 및 DB 조회 | Misbound 동작 판정, 수정 전 → 후 |
 | --- | --- | --- | --- |
@@ -35,6 +36,17 @@ python -m unittest integrations.django_wiki.test_policy -v
 
 ## 구현 분량과 출처
 
-업스트림 앱과 원본 테스트의 수정은 0줄이다. 직접 작성한 실행기·문서 구성·DB 관찰·URL 연결은 226줄(`run.py` 223줄, `urls.py` 3줄)이다. 의존성을 고정한 3줄까지 합하면 229줄이다. 빈 줄과 주석을 포함했다. 별도 구현한 정책 비교, 그 회귀 테스트, CI의 줄 수는 프로젝트 README에서 확인할 수 있다. [전체 연동 분량](../../README.ko.md)
+| 연동 작업 | 줄 수 |
+| --- | ---: |
+| 업스트림 앱과 원본 테스트 수정 | 0 |
+| Django 설정, 편집 요청, DB 관찰 및 URL 연결 (`run.py`, `urls.py`) | 226 |
+| 정책 비교 (`policy.py`) | 143 |
+| 회귀 테스트 7건 (`test_policy.py`) | 73 |
+| 의존성 버전 고정 (`requirements.txt`) | 3 |
+| **연동 코드·테스트·의존성 합계** | **445** |
+| GitHub Actions 작업, 별도 집계 | 43 |
+| 원본 테스트 발췌 파일, 별도 집계 | 24 |
+
+빈 줄과 주석을 포함한 실제 줄 수다. 문서·라이선스 본문·생성된 보고서는 집계에서 제외했다.
 
 테스트 발췌 파일은 24줄이다. django-wiki의 `test_edit_save` 메서드 18줄을 그대로 포함하며, 나머지 6줄은 출처 표기·모듈 불러오기·클래스 선언·빈 줄이다. 업스트림 GPL v3 라이선스 본문을 함께 제공한다. 실행기와 정책 비교 코드는 이 프로젝트에서 작성했다. [발췌한 테스트](vendor/save_regression.py) · [업스트림 라이선스](vendor/COPYING) · [원본 프로젝트 메타데이터](https://github.com/django-wiki/django-wiki/blob/ef97d373718a7118ee7bd83b81ad9d2e671caa66/pyproject.toml)

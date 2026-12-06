@@ -14,10 +14,11 @@ python3.12 -m venv .venv-wiki
 python -m pip install -r integrations/django_wiki/requirements.txt
 python -m integrations.django_wiki.run --out build/django-wiki
 python -m integrations.django_wiki.policy build/django-wiki
+python -m misbound compare build/django-wiki/before/bundle.json build/django-wiki/after/bundle.json --out build/django-wiki/diff
 python -m unittest integrations.django_wiki.test_policy -v
 ```
 
-Open `build/django-wiki/before/check/report.html` and `build/django-wiki/after/check/report.html` for the case verdicts. Each phase writes `observation.json` with its HTTP, guard and database evidence, plus a `bundle.json` that the standard Misbound CLI accepts. The paired gate writes `build/django-wiki/policy-comparison.json`. It accepts when both documents that should remain editable still save, the unwanted share is removed, and the recorded hierarchy and revision changes agree with the reviewed policy.
+Open `build/django-wiki/diff/diff.html` to compare the three edits side by side. Open `build/django-wiki/before/check/report.html` and `build/django-wiki/after/check/report.html` for the case verdicts. Each phase writes `observation.json` with its HTTP, guard and database evidence, plus a `bundle.json` that the standard Misbound CLI accepts. The paired gate writes `build/django-wiki/policy-comparison.json`. It accepts when both documents that should remain editable still save, the unwanted share is removed, and the recorded hierarchy and revision changes agree with the reviewed policy.
 
 | Article | Existing upstream save test, before → after | Observed edit POST and revision, before → after | Misbound behavior, before → after |
 | --- | --- | --- | --- |
@@ -35,6 +36,17 @@ The application checked the addressed article in all six requests. Misbound’s 
 
 ## Code and attribution
 
-The runtime package and original upstream test remain unmodified. The adapter, fixture, observation and URL wiring occupy 226 lines (`run.py` 223 and `urls.py` 3). Three dependency pins bring this setup to **229 physical lines**, including comments and blank lines. The paired policy, its regression tests and CI are additional work, itemized in the [project README](../../README.md).
+| Integration change | Physical lines |
+| --- | ---: |
+| Upstream app and original tests modified | 0 |
+| Django setup, edit driver, database observer and routing (`run.py`, `urls.py`) | 226 |
+| Policy comparison (`policy.py`) | 143 |
+| Seven regression tests (`test_policy.py`) | 73 |
+| Dependency pins (`requirements.txt`) | 3 |
+| **Integration code, tests and dependencies** | **445** |
+| GitHub Actions job, counted separately | 43 |
+| Upstream test excerpt and wrapper, counted separately | 24 |
+
+Counts include blank lines and comments. Documentation, license text and generated reports are excluded.
 
 The 24-line [test excerpt](vendor/save_regression.py) contains the original 18-line `test_edit_save` method from django-wiki, plus a module header, import, class wrapper and blank lines. The upstream source declares GPL-3.0-or-later. This directory includes the [original COPYING](vendor/COPYING). The adapter and policy files contain the project’s own integration code. [Upstream license notice](https://github.com/django-wiki/django-wiki/blob/ef97d373718a7118ee7bd83b81ad9d2e671caa66/src/wiki/__init__.py)

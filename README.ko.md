@@ -12,13 +12,18 @@ Misbound는 **권한 변경 전후에 같은 편집 요청을 실행한 기록**
 
 ## 시작하기
 
-Python 3.11 이상에서 실행할 수 있다. 먼저 Git으로 저장소를 복제하거나 ZIP 파일을 내려받아 압축을 푼다. 기본 데모는 Python 표준 라이브러리와 임시 SQLite DB를 사용하므로 **추가 패키지 설치나 환경 변수 설정 없이** 실행할 수 있다.
+Python 3.11 이상에서 실행할 수 있다. 먼저 Git으로 저장소를 복제하거나 ZIP 파일을 내려받아 압축을 푼다. 기본 데모는 Python 표준 라이브러리와 임시 SQLite DB를 사용하므로 **추가 패키지 설치나 환경 변수 설정 없이** 실행할 수 있다. Wagtail의 두 판정을 재현하려면 릴리스의 **Assets**에 있는 재현용 ZIP을 받는다. 소스코드, 관찰 기록, 오프라인 재현 스크립트가 들어 있다. [최신 릴리스](https://github.com/owen050724/Misbound/releases/latest)
 
 `README.md`가 있는 폴더에서 다음 명령을 실행한다.
 
 ```sh
-python3 -m misbound demo \
-  --engine sqlite --out build/demo
+python3 -m misbound demo --engine sqlite --out build/demo
+```
+
+Windows PowerShell에서는 Python 런처로 다음 명령을 실행한다.
+
+```powershell
+py -3 -m misbound demo --engine sqlite --out build/demo
 ```
 
 데모를 실행하면 터미널에 판정 결과와 보고서 경로가 표시된다. 아래 화면은 데모 데이터로 `verify`를 두 번 실행한 기록을 터미널 에뮬레이터에서 재생해 캡처한 것이다. 첫 번째 실행에는 세 사례가 모두 포함되었다. 두 번째 실행에서는 권한 변경 후 공유 문서의 편집 테스트를 생략하였다.
@@ -43,7 +48,7 @@ django-wiki 0.13.0에서 한 사용자가 세 문서를 각각 편집하는 경�
 
 ![django-wiki의 HTML 보고서. 수정 전후 세 사례의 기록이 모두 있고, 권한 변경 후 읽기 전용 문서의 편집만 차단된 결과](docs/django-wiki-verify.png)
 
-세 요청을 모두 실행했을 때 판정은 `VERIFIED`(3/3)였다. 검증 계획은 그대로 두고 수정 후 공유 문서의 편집 테스트만 생략했을 때는 `INSUFFICIENT`(2/3)였다. 나머지 두 요청의 결과만으로는 공유 문서를 계속 편집할 수 있는지 판단할 수 없기 때문이다. [실험 재현 방법](integrations/django_wiki/README.ko.md) · [두 판정이 나온 CI 로그](https://github.com/owen050724/Misbound/actions/runs/47627471168/job/146012110379)
+세 요청을 모두 실행했을 때 판정은 `VERIFIED`(3/3)였다. 검증 계획은 그대로 두고 수정 후 공유 문서의 편집 테스트만 생략했을 때는 `INSUFFICIENT`(2/3)였다. 나머지 두 요청의 결과만으로는 공유 문서를 계속 편집할 수 있는지 판단할 수 없기 때문이다. [실험 재현 방법](integrations/django_wiki/README.ko.md) · [두 판정이 나온 CI 로그](https://github.com/owen050724/Misbound/actions/runs/47642363431/job/146059404143)
 
 ### 한 요청에서 문서 두 개를 함께 편집하기
 
@@ -58,7 +63,7 @@ Wagtail CMS의 **일괄 게시 취소** 기능에서 같은 두 페이지를 선
 
 ![Wagtail verify 실행 화면. 예상하지 않은 변경 대상 page.alpha.child와 종료 코드 1이 표시된다](docs/wagtail-verify-terminal.png)
 
-이 실험에서 편집자는 하위 페이지의 게시를 취소할 권한도 가지고 있었고, Wagtail은 두 요청 모두에 HTTP 302를 반환하였다. 옵션을 켠 경우 Wagtail은 하위 페이지까지 게시를 취소하였다. `BLOCKED`는 이때 실제 변경이 검증 계획에서 정한 두 페이지의 범위를 벗어났음을 뜻한다. 별도의 대조 요청에서 게시가 취소된 페이지는 두 조건 모두 `page.alpha.control` 하나였다. [Wagtail 실행 방법과 관찰 범위](integrations/wagtail_bulk/README.md) · [두 판정이 나온 CI 로그](https://github.com/owen050724/Misbound/actions/runs/47637506638/job/146043978005) · [기본 SQLite 데모 계획](examples/plans/multi-document-edit.json)
+이 실험에서 편집자는 하위 페이지의 게시를 취소할 권한도 가지고 있었고, Wagtail은 두 요청 모두에 HTTP 302를 반환하였다. 옵션을 켠 경우 Wagtail은 하위 페이지까지 게시를 취소하였다. `BLOCKED`는 이때 실제 변경이 검증 계획에서 정한 두 페이지의 범위를 벗어났음을 뜻한다. 별도의 대조 요청에서 게시가 취소된 페이지는 두 조건 모두 `page.alpha.control` 하나였다. [Wagtail 실행 방법과 관찰 범위](integrations/wagtail_bulk/README.md) · [두 판정이 나온 CI 로그](https://github.com/owen050724/Misbound/actions/runs/47642363431/job/146059404091) · [기본 SQLite 데모 계획](examples/plans/multi-document-edit.json)
 
 ### 내 테스트에 연결하기
 
@@ -75,6 +80,8 @@ python3 -m misbound verify \
 ```
 
 CI에서는 `verify`의 종료 코드로 판정 결과를 구분할 수 있다. **0**은 검증 통과, **1**은 위반 또는 기능 회귀, **2**는 입력 또는 입출력 오류, **3**은 증거 부족을 뜻한다. 전체 명령 목록은 `python3 -m misbound --help`로 확인할 수 있다.
+
+검증 계획에 없던 테스트에서 위반이 확인된 경우에도 `BLOCKED`가 반환된다. 터미널에 해당 테스트 ID와 `SCOPE_MISMATCH` 같은 구체적인 판정 사유가 표시된다. Windows에서는 `python3` 대신 `py -3`을 사용하고, 각 줄 끝의 `\`를 빼고 `verify` 명령을 한 줄로 입력한다.
 
 일괄 편집을 검증할 때는 `expected_writes`에 바뀌어야 할 문서의 ID를 미리 기록한다. 요청이 끝나면 실제로 바뀐 문서의 ID **전체**를 `changed_objects`에 기록한다. 전체 목록을 확인할 수 없는 경우에는 관찰 기록을 생략한다. 이 예제에서 해당 기록을 생략하면 판정은 `INSUFFICIENT`가 된다.
 
@@ -94,6 +101,8 @@ CI에서는 `verify`의 종료 코드로 판정 결과를 구분할 수 있다. 
 ## 출처와 라이선스
 
 검증 시나리오는 Yeonoh Park이 설계하였다. django-wiki와 Flaskr 연동에는 원본 앱과 기존 테스트를 사용하였다. Wagtail 연동은 배포 패키지에 포함된 관리자 기능을 호출한다. 각 안내서에는 원본 커밋과 라이선스, Misbound에서 작성한 부분을 명시하였다.
+
+함께 배포하는 ScopeLab 테스트 자료에는 원본 MIT 고지를 포함하였다. 원본 커밋과 가져온 파일은 연동 문서에 기록하였다. [ScopeLab 연동과 출처](integrations/scopelab/README.ko.md)
 
 | 연동 및 원본 출처 | 원본 수정 | 연동 코드·설정·테스트 | CI 설정 |
 | --- | ---: | ---: | ---: |

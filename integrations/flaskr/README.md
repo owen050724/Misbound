@@ -1,5 +1,7 @@
 # Pallets Flaskr integration
 
+**English** · [한국어](README.ko.md)
+
 Flaskr is the SQLite blog application maintained in Pallets’ Flask tutorial. Two of its existing blog tests exercise the same edit route as an author and as another signed-in user. This integration executes both original test bodies and observes the application’s author check and the committed post rows. [Upstream application and tests at Flask 3.1.2](https://github.com/pallets/flask/tree/2c1b30d0503cfb064f1cb252e6614a06915a362a/examples/tutorial)
 
 ## Run

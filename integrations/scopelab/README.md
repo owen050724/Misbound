@@ -1,5 +1,7 @@
 # Misbound in existing ScopeLab tests
 
+**English** · [한국어](README.ko.md)
+
 ScopeLab is a separate local application by the same project author. The integration runs its existing comment publication and approval revocation tests against the application's SQLite service.
 
 ## Run the integration
